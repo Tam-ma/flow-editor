@@ -118,21 +118,24 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [publish-draft.png](publish-draft.png): Publish: what changed in plain words, and the coding agent that reviews it.
 - [publish-on-hold.png](publish-on-hold.png): Publish: the folder is on hold, and why.
 - [publish-callers.png](publish-callers.png): Publish: the callers a new major version leaves behind, and a new version of one made to go along.
-- [publish-unfinished.png](publish-unfinished.png): Publish: sent to GitHub and left without a pull request, in one sentence; finish publishing, or take it back.
-- [publish-finish-stale.png](publish-finish-stale.png): Publish: left without a pull request, and something was found in it after it was approved; take it back and publish it again with a new review.
-- [publish-review-again.png](publish-review-again.png): Publish: what earlier reviews found could not be read on this computer; the one button reviews it again.
-- [publish-merge-damaged.png](publish-merge-damaged.png): Publish: the record of a publish on this computer is damaged; forgetting it closes its pull request, which it links to.
+- [publish-unfinished.png](publish-unfinished.png): Publish: a note that doesn't know how its publish ended: a link to GitHub, and the way to forget it here.
+- [publish-elsewhere.png](publish-elsewhere.png): Publish: the notes are in use, so this publish may be going on: a link to GitHub, and nothing to forget.
+- [publish-no-note.png](publish-no-note.png): Publish: something has the name of a note and can never be read as one: a link to GitHub, and where it is, for the person to move it.
+- [publish-no-folder.png](publish-no-folder.png): Publish: something is where the folder of the notes belongs: a link to GitHub, and where it is, for the person to move it.
+- [publish-earlier-version.png](publish-earlier-version.png): Publish: what an earlier version of the app noted, a line for each, above a draft that can be published.
+- [publish-forgets.png](publish-forgets.png): Publish: the question before a restart into a new version, while points must still be fixed.
 - [publish-no-agent.png](publish-no-agent.png): Publish: no coding agent is ready to review, and why each one is not.
 - [publish-checking.png](publish-checking.png): Publish: the flows repository's checks at work.
 - [publish-reviewing.png](publish-reviewing.png): Publish: the coding agent reads what changed.
 - [publish-refused.png](publish-refused.png): Publish: the checks found a problem, shown under its file.
-- [publish-clean.png](publish-clean.png): Publish: the review found nothing to fix; one yes sends it, and it is published by itself.
+- [publish-clean.png](publish-clean.png): Publish: the review found nothing to fix; one yes opens its pull request, which people merge.
 - [publish-findings.png](publish-findings.png): Publish: what the review found, at its step; the one button leads to it.
-- [publish-anyway.png](publish-anyway.png): Publish: out as it is, with a reason for what must be fixed.
-- [publish-unreviewed.png](publish-unreviewed.png): Publish: nobody could review it; the agent's own words are under Details.
-- [publish-waiting.png](publish-waiting.png): Publish: on GitHub, waiting for the checks there; it goes on by itself.
-- [publish-held.png](publish-held.png): Publish: GitHub holds it for somebody there; the one button opens it.
-- [publish-stopped.png](publish-stopped.png): Publish: stopped, with why, and the one button that goes on.
+- [publish-anyway.png](publish-anyway.png): Publish: its pull request is opened as it is, with a reason for what must be fixed.
+- [publish-unreviewed.png](publish-unreviewed.png): Publish: nobody could review it, so it cannot be sent; the agent's own words are under Details.
+- [publish-opened.png](publish-opened.png): Publish: its pull request was opened with what was reviewed; people merge it on GitHub.
+- [publish-other-contents.png](publish-other-contents.png): Publish: its pull request was opened, but not with what was reviewed.
+- [publish-branch-exists.png](publish-branch-exists.png): Publish: its branch is on GitHub already, so nothing was sent, with a link to its pull requests.
+- [publish-busy.png](publish-busy.png): Publish: the notes on this computer are in use, so nothing was sent.
 - [publish-deploying.png](publish-deploying.png): Published, and being deployed now.
 - [publish-deploy-failed.png](publish-deploy-failed.png): Published, and its deploy failed: why, and the one button to the run.
 - [publish-live.png](publish-live.png): Published, and live: Lite reads it, and the deploy that waits for the gateway ended well.

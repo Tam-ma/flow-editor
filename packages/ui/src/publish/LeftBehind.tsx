@@ -38,7 +38,7 @@ export function LeftBehind(props: {
     const groups = groupsOf(callersOf(target, known.flows).filter((x) => leftBehind(x, c.version)));
     return groups.length ? [{ c, groups }] : [];
   });
-  if (!left.length && !error) return null;
+  if (!left.length && !error && !known.unread.length) return null;
 
   const add = async (c: Choice, { first, calls }: Group) => {
     setBusy(true);

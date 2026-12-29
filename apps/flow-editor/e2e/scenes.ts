@@ -41,7 +41,7 @@ import {
   refused,
   unreviewed,
 } from "./publishing.ts";
-import { RELEASE_SCENES } from "./release.ts";
+import { NEXT, RELEASE_SCENES, releaseSays } from "./release.ts";
 import { changeFolder, openOwnFolders, openSettings, pickSetting } from "./settings.ts";
 import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
@@ -217,18 +217,19 @@ async function asked(page: Page, change: object = {}) {
   await publishState(page, "confirm");
 }
 
-/** Said yes to, and on its way: each merge stage in turn, the last one stays. */
-async function sent(page: Page, stages: object[], github?: object) {
-  await asked(page, { stages });
-  await page.getByTestId("publish-yes").click();
-  await publishState(page, "opened");
-  if (!github) return;
-  // What GitHub says once it is merged: asked again, as the button does.
-  await act(page, github);
-  const again = page.getByRole("button", { name: "Look again" });
-  await expect(again).toBeEnabled();
-  await again.click();
+/** Asked for once more when it is on GitHub already: where it is. */
+async function merged(page: Page, github: object) {
+  await publishing(page, github);
+  await page.getByRole("button", { name: "See where it is" }).click();
 }
+
+/** Said yes to, with what the host says after it. */
+async function ends(page: Page, end: object) {
+  await asked(page, { after: [end] });
+  await page.getByTestId("publish-yes").click();
+}
+
+const PULL = { number: 7, url: "https://example.invalid/pull/7" };
 
 /** One step of the publish, held there. */
 async function atStep(page: Page, step: string, said: string) {
@@ -236,9 +237,6 @@ async function atStep(page: Page, step: string, said: string) {
   await page.getByTestId("publish-check").click();
   await expect(page.getByTestId("working")).toBeVisible();
 }
-
-const WAITING = { stage: "waiting", why: null, blocked: false, checks: [] };
-const MERGED = { stage: "merged", merged: "c".repeat(40) };
 
 /** What becomes of a version once it is published: in use, or not read by its product yet. */
 const reach = (page: Page, is: string) =>
@@ -1251,63 +1249,124 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-unfinished",
-    says: "Publish: sent to GitHub and left without a pull request, in one sentence; finish publishing, or take it back.",
+    says: "Publish: a note that doesn't know how its publish ended: a link to GitHub, and the way to forget it here.",
     go: async (page) => {
       await asked(page, { leaves: true });
       await page.getByTestId("publish-yes").click();
-      await expect(page.getByTestId("unfinished")).toBeVisible();
+      await expect(page.getByTestId("note")).toBeVisible();
     },
   },
   {
-    name: "publish-finish-stale",
-    says: "Publish: left without a pull request, and something was found in it after it was approved; take it back and publish it again with a new review.",
+    name: "publish-elsewhere",
+    says: "Publish: the notes are in use, so this publish may be going on: a link to GitHub, and nothing to forget.",
     go: async (page) => {
-      await asked(page, { leaves: true });
-      await page.getByTestId("publish-yes").click();
-      await expect(page.getByTestId("unfinished")).toBeVisible();
-      await act(page, { stale: true });
-      await page
-        .getByTestId("unfinished")
-        .getByRole("button", { name: "Finish publishing" })
-        .click();
-      await publishState(page, "confirm");
-      await page.getByTestId("publish-yes").click();
-      await expect(page.getByTestId("unfinished-stale")).toBeVisible();
+      const note = {
+        place: "unfinished" as const,
+        id: "a",
+        publish: "another-publish",
+        name: "a".repeat(40),
+        branch: "flow/lite-sample-pack-1.1.1",
+        versions: [{ folder: "lite", id: "sample-pack", version: "1.1.1" }],
+        never: null,
+        pull: null,
+        contents: null,
+        stranger: false,
+        broken: null,
+        path: null,
+        busy: "in-use" as const,
+        mark: "a-made-up-mark",
+      };
+      await publishing(page, { left: [note] });
+      await expect(page.getByRole("button", { name: "Look again" })).toBeVisible();
     },
   },
   {
-    name: "publish-review-again",
-    says: "Publish: what earlier reviews found could not be read on this computer; the one button reviews it again.",
+    name: "publish-no-note",
+    says: "Publish: something has the name of a note and can never be read as one: a link to GitHub, and where it is, for the person to move it.",
     go: async (page) => {
-      await asked(page, {
-        found: {
-          ...findings.found,
-          findings: [],
-          history: "What earlier reviews found was damaged on this computer, so it needs a review",
-        },
+      const note = {
+        place: "unfinished" as const,
+        id: `${"61".repeat(40)}2e6a736f6e`,
+        publish: null,
+        name: "a".repeat(40),
+        branch: null,
+        versions: [],
+        never: null,
+        pull: null,
+        contents: null,
+        stranger: false,
+        broken: "no-note" as const,
+        path: `/made-up/unfinished/${"a".repeat(40)}.json`,
+        busy: null,
+        mark: null,
+      };
+      await publishing(page, { left: [note] });
+      await expect(page.getByRole("button", { name: "Look again" })).toBeVisible();
+    },
+  },
+  {
+    name: "publish-no-folder",
+    says: "Publish: something is where the folder of the notes belongs: a link to GitHub, and where it is, for the person to move it.",
+    go: async (page) => {
+      const note = {
+        place: "unfinished" as const,
+        id: "",
+        publish: null,
+        name: "",
+        branch: null,
+        versions: [],
+        never: null,
+        pull: null,
+        contents: null,
+        stranger: false,
+        broken: "no-note" as const,
+        path: "/made-up/unfinished",
+        busy: null,
+        mark: null,
+      };
+      await publishing(page, { left: [note] });
+      await expect(page.getByRole("button", { name: "Look again" })).toBeVisible();
+    },
+  },
+  {
+    name: "publish-earlier-version",
+    says: "Publish: what an earlier version of the app noted, a line for each, above a draft that can be published.",
+    go: async (page) => {
+      const note = {
+        publish: null,
+        versions: [],
+        never: null,
+        contents: null,
+        stranger: false,
+        broken: null,
+        path: null,
+        busy: null,
+        mark: "a-made-up-mark",
+      };
+      const [one, two] = ["flow/lite-sample-pack-1.1.0", "flow/local-sample.one-1.0.0"];
+      await publishing(page, {
+        left: [
+          { ...note, place: "merges", id: "5", name: "5", branch: one, pull: 5 },
+          { ...note, place: "publishes", id: "p", name: "p", branch: two, pull: null },
+        ],
       });
-      await expect(page.getByTestId("review-lost")).toBeVisible();
+      await expect(page.getByTestId("earlier-note")).toHaveCount(2);
+      await expect(page.getByTestId("publish-check")).toBeEnabled();
     },
   },
   {
-    name: "publish-merge-damaged",
-    says: "Publish: the record of a publish on this computer is damaged; forgetting it closes its pull request, which it links to.",
+    name: "publish-forgets",
+    says: "Publish: the question before a restart into a new version, while points must still be fixed.",
     go: async (page) => {
-      await sent(page, [WAITING]);
-      // The record is found damaged: all it still says is its pull request.
-      const why =
-        "what was noted of it on this computer is damaged, or from another version of the app";
-      await act(page, {
-        merge: {
-          ...{ pull: 7, url: "https://example.invalid/pull/7", account: "", branch: "" },
-          ...{ commit: "", files: [], updates: 0 },
-        },
-        stages: [{ stage: "stopped", why, again: false }],
-      });
-      await expect(
-        page.getByRole("button", { name: "Forget and close the pull request" }),
-      ).toBeVisible();
+      await releaseSays(page, { latest: NEXT });
+      await asked(page, findings);
+      const publish = page.getByTestId("publish");
+      await publish.getByRole("button", { name: "Cancel" }).click();
+      await publish.getByRole("button", { name: "Close" }).click();
+      await page.getByRole("button", { name: "Restart to update" }).click();
+      await dialog(page, "will not be remembered");
     },
+    still: true,
   },
   {
     name: "publish-no-agent",
@@ -1338,7 +1397,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-clean",
-    says: "Publish: the review found nothing to fix; one yes sends it, and it is published by itself.",
+    says: "Publish: the review found nothing to fix; one yes opens its pull request, which people merge.",
     go: (page) => asked(page),
   },
   {
@@ -1351,7 +1410,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-anyway",
-    says: "Publish: out as it is, with a reason for what must be fixed.",
+    says: "Publish: its pull request is opened as it is, with a reason for what must be fixed.",
     go: async (page) => {
       await asked(page, findings);
       await page.getByTestId("publish-anyway").click();
@@ -1360,7 +1419,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-unreviewed",
-    says: "Publish: nobody could review it; the agent's own words are under Details.",
+    says: "Publish: nobody could review it, so it cannot be sent; the agent's own words are under Details.",
     go: async (page) => {
       await asked(page, unreviewed);
       await page.getByText("Details").click();
@@ -1368,35 +1427,44 @@ export const SCENES: Scene[] = [
     },
   },
   {
-    name: "publish-waiting",
-    says: "Publish: on GitHub, waiting for the checks there; it goes on by itself.",
+    name: "publish-opened",
+    says: "Publish: its pull request was opened with what was reviewed; people merge it on GitHub.",
     go: async (page) => {
-      await sent(page, [WAITING]);
-      await expect(page.getByTestId("merging")).toBeVisible();
+      await ends(page, { state: "opened", pull: PULL, contents: "reviewed" });
+      await expect(page.getByTestId("opened")).toBeVisible();
     },
   },
   {
-    name: "publish-held",
-    says: "Publish: GitHub holds it for somebody there; the one button opens it.",
+    name: "publish-other-contents",
+    says: "Publish: its pull request was opened, but not with what was reviewed.",
     go: async (page) => {
-      const why = "a review is required on GitHub";
-      await sent(page, [{ ...WAITING, blocked: true, why }]);
-      await expect(page.getByTestId("merge-held")).toBeVisible();
+      await ends(page, { state: "opened", pull: PULL, contents: "other" });
+      await expect(page.getByTestId("opened")).toHaveAttribute("data-contents", "other");
     },
   },
   {
-    name: "publish-stopped",
-    says: "Publish: stopped, with why, and the one button that goes on.",
+    name: "publish-branch-exists",
+    says: "Publish: its branch is on GitHub already, so nothing was sent, with a link to its pull requests.",
     go: async (page) => {
-      await sent(page, [{ stage: "stopped", why: "you stopped it", again: true }]);
-      await expect(page.getByTestId("stopped")).toBeVisible();
+      await ends(page, { state: "exists", branch: "flow/lite-sample-pack-1.1.1", pull: null });
+      await expect(page.getByTestId("exists")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-busy",
+    says: "Publish: the notes on this computer are in use, so nothing was sent.",
+    go: async (page) => {
+      const message = "the notes of publishes are in use right now: try again";
+      const failed = { state: "failed", step: "push", message, fate: "busy" };
+      await ends(page, { ...failed, missing: [], report: null, log: [] });
+      await expect(page.getByTestId("publish-failed")).toContainText("in use right now");
     },
   },
   {
     name: "publish-deploying",
     says: "Published, and being deployed now.",
     go: async (page) => {
-      await sent(page, [MERGED], deploying);
+      await merged(page, deploying);
       await reach(page, "going");
     },
   },
@@ -1404,7 +1472,7 @@ export const SCENES: Scene[] = [
     name: "publish-deploy-failed",
     says: "Published, and its deploy failed: why, and the one button to the run.",
     go: async (page) => {
-      await sent(page, [MERGED], deployFailed);
+      await merged(page, deployFailed);
       await reach(page, "failed");
     },
   },
@@ -1412,7 +1480,7 @@ export const SCENES: Scene[] = [
     name: "publish-live",
     says: "Published, and live: Lite reads it, and the deploy that waits for the gateway ended well.",
     go: async (page) => {
-      await sent(page, [MERGED], live);
+      await merged(page, live);
       await reach(page, "live");
     },
   },
@@ -1446,7 +1514,7 @@ export const SCENES: Scene[] = [
     name: "publish-use-unknown",
     says: "Published, and nobody can tell yet whether the product uses it.",
     go: async (page) => {
-      await sent(page, [MERGED], liveUnknown);
+      await merged(page, liveUnknown);
       await reach(page, "published-unknown");
     },
   },

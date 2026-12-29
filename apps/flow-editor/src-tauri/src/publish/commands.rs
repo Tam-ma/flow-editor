@@ -1,19 +1,19 @@
 //! What the page may ask of the publisher.
 
 use super::agent::Agent;
-use super::merge::{AuthResolver, Follow, Merge};
-use super::progress::{ask, deploy, failed, shell, Deploy};
-use super::review::Answers;
-use super::shell::{LONG, SHORT};
+use super::left::is_branch;
+use super::progress::{ask, deploy, Deploy};
+use super::review::{Answers, Open};
+use super::shell::LONG;
 use super::tools::Finder;
-use super::{Finish, Plan, PublishAuth, Publisher, Request, Setup, State, Target, FLOWS, HOLDS};
+use super::{
+    Left, Listed, Place, PublishAuth, Publisher, Request, Setup, State, Target, FLOWS, HOLDS,
+};
 use crate::flows::{ErrorKind, HostError};
 use crate::io;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime};
 
 /// Publishing to the real repository, from this checkout of it.
@@ -24,31 +24,6 @@ fn setup(flows: PathBuf, auth: PublishAuth) -> Setup {
         flows,
         network: LONG,
         auth,
-    }
-}
-
-/// How what was published is brought into main while the app is open.
-pub fn follow<R: Runtime>(app: AppHandle<R>) -> Follow {
-    let Setup {
-        target,
-        finder,
-        network,
-        ..
-    } = setup(PathBuf::new(), PublishAuth::DefaultGh);
-    let auth: AuthResolver = Arc::new(move |own_copy| {
-        if !own_copy {
-            return Ok(PublishAuth::DefaultGh);
-        }
-        let github = app.state::<Arc<crate::github::GitHub>>();
-        let (config, _) = crate::github_dirs(&app, &github).map_err(|e| e.message)?;
-        github.publish_auth(&config)
-    });
-    Follow {
-        target,
-        finder,
-        network,
-        every: Duration::from_secs(20),
-        auth: Some(auth),
     }
 }
 
@@ -90,12 +65,21 @@ async fn blocking<T: Send + 'static>(
         .map_err(io)?
 }
 
+/// The turn of the page that asks, which its start gives back. One that is taken up only after the
+/// page was loaded again is known by it: the page that is there then knows nothing of it.
+#[tauri::command]
+pub fn publish_turn(publisher: tauri::State<Publisher>) -> u64 {
+    publisher.turn()
+}
+
 #[tauri::command]
 pub async fn publish_start<R: Runtime>(
     app: AppHandle<R>,
+    job: String,
+    turn: u64,
     checkout: String,
     request: Request,
-) -> Result<u32, HostError> {
+) -> Result<(), HostError> {
     blocking(move || {
         let checkouts = app.state::<crate::Checkouts>();
         let github = app.state::<std::sync::Arc<crate::github::GitHub>>();
@@ -113,68 +97,65 @@ pub async fn publish_start<R: Runtime>(
                 .map_err(|e| HostError::new(ErrorKind::Invalid, e))?;
             (flows, auth)
         };
-        app.state::<Publisher>().start(setup(flows, auth), request)
-    })
-    .await
-}
-
-/// What earlier publishes left on GitHub.
-#[tauri::command]
-pub async fn publish_unfinished<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Plan>, HostError> {
-    blocking(move || Ok(app.state::<Publisher>().unfinished())).await
-}
-
-#[tauri::command]
-pub async fn publish_finish<R: Runtime>(
-    app: AppHandle<R>,
-    commit: String,
-    how: Finish,
-) -> Result<u32, HostError> {
-    // It needs no checkout: all there is to send is on GitHub or noted.
-    blocking(move || {
         let publisher = app.state::<Publisher>();
-        let checkouts = app.state::<crate::Checkouts>();
-        let pending = publisher.unfinished().into_iter().find(|p| p.commit == commit);
-        let auth = match pending {
-            Some(ref p) if p.own_copy || !checkouts.has_developer_folders() => {
-                let github = app.state::<std::sync::Arc<crate::github::GitHub>>();
-                let (config, _) = crate::github_dirs(&app, &github)?;
-                github
-                    .publish_auth(&config)
-                    .map_err(|e| HostError::new(ErrorKind::Invalid, e))?
-            }
-            _ => PublishAuth::DefaultGh,
-        };
-        let setup = setup(PathBuf::new(), auth);
-        publisher.finish(setup, &commit, how)
+        publisher.start(&job, turn, setup(flows, auth), request)
     })
     .await
 }
 
+/// What must still be fixed: closing the editor forgets it.
 #[tauri::command]
-pub fn publish_read(publisher: tauri::State<Publisher>, job: u32) -> Result<State, HostError> {
-    publisher.read(job)
+pub fn publish_open_points(publisher: tauri::State<Publisher>) -> Vec<Open> {
+    publisher.open_points()
+}
+
+/// The notes of publishes, and whether one goes on.
+#[tauri::command]
+pub async fn publish_unfinished<R: Runtime>(app: AppHandle<R>) -> Result<Listed, HostError> {
+    blocking(move || Ok(app.state::<Publisher>().listed())).await
+}
+
+/// The notes of earlier versions of the app, which can take long to read.
+#[tauri::command]
+pub async fn publish_earlier<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Left>, HostError> {
+    blocking(move || app.state::<Publisher>().earlier()).await
+}
+
+/// Forgets a note, on this computer only. Nothing in it can ask GitHub anything.
+#[tauri::command]
+pub async fn publish_forget<R: Runtime>(
+    app: AppHandle<R>,
+    place: Place,
+    name: String,
+    mark: String,
+) -> Result<(), HostError> {
+    blocking(move || app.state::<Publisher>().forget(place, &name, &mark)).await
+}
+
+#[tauri::command]
+pub fn publish_read(publisher: tauri::State<Publisher>, job: String) -> Result<State, HostError> {
+    publisher.read(&job)
 }
 
 #[tauri::command]
 pub fn publish_confirm(
     publisher: tauri::State<Publisher>,
-    job: u32,
+    job: String,
     ask: u32,
     answers: Answers,
 ) -> Result<(), HostError> {
-    publisher.confirm(job, ask, answers)
+    publisher.confirm(&job, ask, answers)
 }
 
 /// Another review, before the question is asked again.
 #[tauri::command]
 pub fn publish_review(
     publisher: tauri::State<Publisher>,
-    job: u32,
+    job: String,
     ask: u32,
     agent: String,
 ) -> Result<(), HostError> {
-    publisher.review(job, ask, &agent)
+    publisher.review(&job, ask, &agent)
 }
 
 /// The agents on this computer that can review.
@@ -184,44 +165,8 @@ pub async fn publish_agents<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Agent>,
 }
 
 #[tauri::command]
-pub fn publish_merges(publisher: tauri::State<Publisher>) -> Vec<Merge> {
-    publisher.merges()
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum MergeOrder {
-    Stop,
-    Resume,
-    Forget,
-    /// A record that cannot be read: its pull request is closed, and it is forgotten.
-    Close,
-}
-
-#[tauri::command]
-pub async fn publish_tell_merge<R: Runtime>(
-    app: AppHandle<R>,
-    pull: u64,
-    how: MergeOrder,
-) -> Result<Option<String>, HostError> {
-    blocking(move || {
-        let publisher = app.state::<Publisher>();
-        match how {
-            MergeOrder::Stop => publisher.stop_merge(pull).map(|()| None),
-            MergeOrder::Resume => publisher.resume_merge(pull).map(|()| None),
-            MergeOrder::Forget => publisher.forget_merge(pull).map(|()| None),
-            MergeOrder::Close => {
-                let own_copy = !app.state::<crate::Checkouts>().has_developer_folders();
-                publisher.close_merge_as(&follow(app.clone()), pull, own_copy)
-            }
-        }
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn publish_cancel<R: Runtime>(app: AppHandle<R>, job: u32) -> Result<(), HostError> {
-    blocking(move || app.state::<Publisher>().cancel(job)).await
+pub async fn publish_cancel<R: Runtime>(app: AppHandle<R>, job: String) -> Result<(), HostError> {
+    blocking(move || app.state::<Publisher>().cancel(&job)).await
 }
 
 /// Where the version's pull request and the deploys are now.
@@ -240,31 +185,60 @@ pub async fn publish_deploy(commit: String, have: Option<String>) -> Result<Depl
     blocking(move || deploy(&Finder::system(), &commit, have.as_deref())).await
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+/// A page of the flows repository.
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Page {
-    Pull,
-    Run,
-    /// The open pull requests: the number is not used.
-    Pulls,
+    Pull(u64),
+    Run(u64),
+    /// All pull requests that a branch has had, open and ended; of every branch when none is known.
+    Branch(Option<String>),
 }
 
-/// Shows a pull request or a deploy run of the flows repository in the browser.
-#[tauri::command]
-pub async fn publish_open(what: Page, number: u64) -> Result<(), HostError> {
-    blocking(move || {
-        let number = number.to_string();
-        let args = match what {
-            Page::Pull => vec!["pr", "view", &number, "-R", FLOWS, "--web"],
-            Page::Run => vec!["run", "view", &number, "-R", FLOWS, "--web"],
-            Page::Pulls => vec!["pr", "list", "-R", FLOWS, "--web"],
-        };
-        let said = shell(&Finder::system())?.gh(&args, SHORT).map_err(failed)?;
-        if said.ok() {
-            Ok(())
-        } else {
-            Err(HostError::new(ErrorKind::Io, said.why()))
+/// The address of a page; none for a branch that the app would not name so.
+fn address(page: &Page) -> Option<String> {
+    let page = match page {
+        Page::Pull(number) => format!("pull/{number}"),
+        Page::Run(number) => format!("actions/runs/{number}"),
+        Page::Branch(None) => "pulls?q=is%3Apr".into(),
+        // The slash is the only sign in such a name that has to be written another way.
+        Page::Branch(Some(name)) if is_branch(name) => {
+            format!("pulls?q=is%3Apr+head%3A{}", name.replace('/', "%2F"))
         }
-    })
-    .await
+        Page::Branch(_) => return None,
+    };
+    Some(format!("https://github.com/{FLOWS}/{page}"))
+}
+
+/// Shows a page of the flows repository in the browser: only at an address that is made here.
+#[tauri::command]
+pub async fn publish_open(page: Page) -> Result<(), HostError> {
+    let at = address(&page).ok_or_else(|| super::invalid("that is not a branch of a publish"))?;
+    blocking(move || crate::browser::open(&at).map_err(|why| HostError::new(ErrorKind::Io, why)))
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn makes_the_addresses_of_the_repository_itself() {
+        let branch = |name: &str| Page::Branch(Some(name.into()));
+        for (what, page) in [
+            (Page::Pull(7), "pull/7"),
+            (Page::Run(7), "actions/runs/7"),
+            (Page::Branch(None), "pulls?q=is%3Apr"),
+            // Open and ended: the search names no state.
+            (
+                branch("flow/lite-sample.pack-1.1.0"),
+                "pulls?q=is%3Apr+head%3Aflow%2Flite-sample.pack-1.1.0",
+            ),
+        ] {
+            let want = format!("https://github.com/{FLOWS}/{page}");
+            assert_eq!(address(&what), Some(want));
+        }
+        assert_eq!(address(&branch("main")), None);
+        assert_eq!(address(&branch("flow/lite-a&b=c-1.1.0")), None);
+    }
 }

@@ -2378,6 +2378,8 @@ textarea.condition {
 
 .dialog {
   width: 420px;
+  max-height: calc(100vh - 48px);
+  overflow: auto;
   background: var(--raised);
   border-radius: 12px;
   padding: 20px;
@@ -2393,6 +2395,21 @@ textarea.condition {
   overflow-wrap: anywhere;
 }
 
+/* What is asked scrolls between its title and its buttons, which stay in view. */
+.dialog.question {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+#q-body {
+  overflow: auto;
+}
+
+#q-body ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
 .dialog h2 {
   margin: 0;
   font-size: 16px;
@@ -2405,8 +2422,6 @@ textarea.condition {
 
 .dialog.settings {
   width: min(560px, calc(100vw - 48px));
-  max-height: calc(100vh - 48px);
-  overflow: auto;
   gap: 14px;
 }
 
@@ -3512,7 +3527,9 @@ textarea.condition {
   accent-color: var(--accent-control);
 }
 
-.gate-settings {
+.gate-more {
+  display: flex;
+  gap: 16px;
   position: absolute;
   right: 20px;
   bottom: 16px;
@@ -3589,8 +3606,6 @@ textarea.condition {
 
 .dialog.wide {
   width: min(760px, calc(100vw - 48px));
-  max-height: calc(100vh - 64px);
-  overflow: auto;
   gap: 14px;
 }
 

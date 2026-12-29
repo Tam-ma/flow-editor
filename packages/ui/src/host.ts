@@ -130,6 +130,7 @@ export type HostErrorKind =
   | "folder-changed"
   | "outside"
   | "busy"
+  | "held"
   | "no-runner"
   | "io";
 

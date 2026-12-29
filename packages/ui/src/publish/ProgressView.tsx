@@ -1,5 +1,5 @@
 import type { PublishHost } from "./host.ts";
-import { Details } from "./parts.tsx";
+import { Details, useBrowser } from "./parts.tsx";
 import {
   CHANNELS,
   type ChannelStatus,
@@ -174,6 +174,7 @@ function Published(props: { version: VersionProgress }) {
 /** Which version each product uses, in staging and in production. */
 export function ProgressView(props: { looked: Looked; host: PublishHost }) {
   const { progress, error, at } = props.looked;
+  const [open, notOpened] = useBrowser(props.host);
   return (
     <div className="publish-progress">
       {error ? (
@@ -221,7 +222,7 @@ export function ProgressView(props: { looked: Looked; host: PublishHost }) {
                         key={s.channel}
                         version={v}
                         status={s}
-                        onRun={(run) => void props.host.open("run", run).catch(() => {})}
+                        onRun={(run) => open("run", run)}
                       />
                     ),
                   )
@@ -231,6 +232,7 @@ export function ProgressView(props: { looked: Looked; host: PublishHost }) {
           </tbody>
         </table>
       )}
+      {notOpened}
     </div>
   );
 }

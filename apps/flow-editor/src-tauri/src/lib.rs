@@ -6,9 +6,11 @@
 //! The host owns the checkouts' roots: the page names a definition by source, id and version,
 //! never by path, and every read and write stays inside its folder (see `place` and `flows`).
 
+mod browser;
 pub mod flows;
 pub mod github;
 pub mod layout;
+mod leave;
 pub mod legacy;
 pub mod place;
 pub mod publish;
@@ -16,6 +18,8 @@ pub mod published;
 pub mod release;
 pub mod runner;
 pub mod settings;
+#[cfg(test)]
+mod stand_in;
 pub mod window;
 
 use flows::{ErrorKind, HostError, WriteMode};
@@ -80,9 +84,12 @@ impl Checkouts {
     fn place_with(&self, source: &str, own_copy: Option<&Path>) -> Result<Place, HostError> {
         let (flows, product, dev) = {
             let roots = self.0.lock().unwrap();
-            let dev =
-                roots.flows.is_some() || !roots.products.is_empty() || !roots.lost.is_empty();
-            (roots.flows.clone(), roots.products.get(source).cloned(), dev)
+            let dev = roots.flows.is_some() || !roots.products.is_empty() || !roots.lost.is_empty();
+            (
+                roots.flows.clone(),
+                roots.products.get(source).cloned(),
+                dev,
+            )
         };
         let fallback = (!dev).then_some(own_copy).flatten();
         place::of(source, flows.as_deref().or(fallback), product.as_deref())
@@ -636,8 +643,9 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             github::GitHub::default()
         }))
         .manage(runner::Runner::default())
-        // What a restart into a new version asks, too: whether a publish or its merge is under way.
+        // What a restart into a new version asks, too: whether a publish is under way.
         .manage(publish::Publisher::default())
+        .manage(leave::Leaving::default())
         // A page that loads, again or anew, follows no run, and holds nothing for a restart.
         .on_page_load(|webview, load| {
             if load.event() == PageLoadEvent::Started {
@@ -705,15 +713,16 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             runner::tools::tools_stop,
             runner::tools::tools_epoch,
             publish::commands::publish_info,
+            publish::commands::publish_turn,
             publish::commands::publish_start,
+            publish::commands::publish_open_points,
             publish::commands::publish_unfinished,
-            publish::commands::publish_finish,
+            publish::commands::publish_earlier,
+            publish::commands::publish_forget,
             publish::commands::publish_read,
             publish::commands::publish_confirm,
             publish::commands::publish_review,
             publish::commands::publish_agents,
-            publish::commands::publish_merges,
-            publish::commands::publish_tell_merge,
             publish::commands::publish_cancel,
             publish::commands::publish_progress,
             publish::commands::publish_deploy,
@@ -737,7 +746,10 @@ fn context<R: Runtime>() -> tauri::Context<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = app(tauri::Builder::default())
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(leave::menu).on_menu_event(leave::chosen);
+    let app = app(builder)
         .setup(|app| Ok(window::open(app)?))
         .build(context())
         .expect("error while starting the flow editor");
@@ -745,7 +757,6 @@ pub fn run() {
         app.state::<runner::Runner>().watch(dir.join("runs"));
         let publisher = app.state::<publish::Publisher>();
         publisher.watch(dir);
-        publisher.follow(publish::commands::follow(app.handle().clone()));
     }
     // The Node Lite's runner runs on, where an installer put it in the resources. A build for
     // development has none there, and uses the computer's.
@@ -772,14 +783,18 @@ pub fn run() {
                 },
             }
         }));
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
-            app.state::<runner::Runner>().stop();
-            // A pull request that is being opened is, or its branch would stay behind.
-            app.state::<publish::Publisher>()
-                .stop(std::time::Duration::from_secs(30));
-        }
-    });
+    app.run(|app, event| goes_on(app, &event));
+}
+
+/// What the app does when its window is about to be closed, and when it ends.
+fn goes_on<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
+    leave::watch(app, event);
+    if let RunEvent::Exit = event {
+        app.state::<runner::Runner>().stop();
+        // A pull request that is being opened is, or its branch would stay behind.
+        app.state::<publish::Publisher>()
+            .stop(std::time::Duration::from_secs(30));
+    }
 }
 
 /// A source's name as the window shows it.
@@ -797,7 +812,9 @@ mod ipc_tests {
     use super::*;
     use serde_json::{json, Value};
     use tauri::ipc::{CallbackFn, InvokeBody};
-    use tauri::test::{get_ipc_response, mock_builder, MockRuntime, INVOKE_KEY};
+    use tauri::test::{
+        get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY,
+    };
     use tauri::webview::InvokeRequest;
     use tauri::WebviewWindow;
 
@@ -929,31 +946,21 @@ mod ipc_tests {
         for (cmd, body, kind) in [
             (
                 "publish_start",
-                json!({ "checkout": "/x", "request": { "summary": "x", "flows": [] } }),
+                json!({ "job": "1", "turn": 0, "checkout": "/x", "request": { "summary": "x", "flows": [] } }),
                 "not-a-checkout",
             ),
-            ("publish_read", json!({ "job": 1 }), "missing"),
+            ("publish_read", json!({ "job": "1" }), "missing"),
             (
                 "publish_confirm",
-                json!({ "job": 1, "ask": 1, "answers": { "kept": [], "skipped": null } }),
+                json!({ "job": "1", "ask": 1, "answers": { "kept": [], "skipped": null } }),
                 "missing",
             ),
             (
                 "publish_review",
-                json!({ "job": 1, "ask": 1, "agent": "claude" }),
+                json!({ "job": "1", "ask": 1, "agent": "claude" }),
                 "missing",
             ),
-            (
-                "publish_tell_merge",
-                json!({ "pull": 1, "how": "stop" }),
-                "missing",
-            ),
-            ("publish_cancel", json!({ "job": 1 }), "missing"),
-            (
-                "publish_finish",
-                json!({ "commit": commit, "how": "remove" }),
-                "missing",
-            ),
+            ("publish_cancel", json!({ "job": "" }), "invalid"),
             (
                 "publish_progress",
                 json!({ "folder": "x", "id": "x", "version": "1.0.0", "file": "x/x/1.0.0.json" }),
@@ -968,10 +975,66 @@ mod ipc_tests {
             let e = invoke(&w, cmd, body).unwrap_err();
             assert_eq!(e["kind"], kind, "{cmd}: {e}");
         }
-        assert_eq!(invoke(&w, "publish_unfinished", json!({})), Ok(json!([])));
-        assert_eq!(invoke(&w, "publish_merges", json!({})), Ok(json!([])));
-        let e = invoke(&w, "publish_open", json!({ "what": "pull", "number": "x" })).unwrap_err();
-        assert!(e.to_string().contains("number"), "{e}");
+        // There is no folder here, so nobody can say more.
+        let none = json!({ "busy": false, "sure": false, "notes": [] });
+        assert_eq!(invoke(&w, "publish_unfinished", json!({})), Ok(none));
+        assert_eq!(invoke(&w, "publish_earlier", json!({})), Ok(json!([])));
+        let body = json!({ "place": "unfinished", "name": "../x", "mark": "x" });
+        let e = invoke(&w, "publish_forget", body).unwrap_err();
+        assert_eq!(e["kind"], "invalid", "{e}");
+        let e = invoke(&w, "publish_open", json!({ "page": { "branch": "main" } })).unwrap_err();
+        assert_eq!(e["kind"], "invalid", "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_publish_that_is_still_prepared_does_not_start_once_the_page_is_loaded_again() {
+        let w = window();
+        let dir = std::env::temp_dir().join(format!("flow-editor-reload-{}", std::process::id()));
+        let pack = dir.join("flows").join("lite").join("sample-pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        let layout = json!({ "layout_version": 1, "sources": { "lite": { "path": "lite" } } });
+        std::fs::write(dir.join("flows").join("flows.json"), layout.to_string()).unwrap();
+        std::fs::write(pack.join("1.0.0.json"), "{}").unwrap();
+        w.state::<publish::Publisher>().watch(dir.join("data"));
+        let flows = std::fs::canonicalize(dir.join("flows")).unwrap();
+        let turn = || invoke(&w, "publish_turn", json!({})).unwrap();
+        let start = |job: &str, turn: Value| {
+            let flow = json!({ "file": "lite/sample-pack/1.0.0.json", "id": "sample-pack",
+                "version": "1.0.0", "text": "{}", "note": "New.", "changes": [] });
+            let request = json!({ "summary": "x", "flows": [flow], "reference": [] });
+            let body = json!({ "job": job, "turn": turn, "checkout": text(&flows),
+                "request": request });
+            invoke(&w, "publish_start", body)
+        };
+        // The start needs the folders, and waits for them for as long as this has them.
+        let (tell, told) = std::sync::mpsc::channel();
+        let app = w.app_handle().clone();
+        let root = flows.clone();
+        let holds = std::thread::spawn(move || {
+            let checkouts = app.state::<Checkouts>();
+            let mut roots = checkouts.0.lock().unwrap();
+            roots.flows = Some(root);
+            tell.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            app.state::<publish::Publisher>().abandon();
+        });
+        let before = turn();
+        told.recv().unwrap();
+        let e = start("one", before).unwrap_err();
+        holds.join().unwrap();
+        assert!(e.to_string().contains("loaded again"), "{e}");
+        // Nor when the start itself is taken up only after that.
+        let before = turn();
+        w.state::<publish::Publisher>().abandon();
+        assert_ne!(turn(), before);
+        let e = start("two", before).unwrap_err();
+        assert!(e.to_string().contains("loaded again"), "{e}");
+        for job in ["one", "two"] {
+            let e = invoke(&w, "publish_read", json!({ "job": job })).unwrap_err();
+            assert_eq!(e["kind"], "missing", "{e}");
+        }
+        assert!(!w.state::<publish::Publisher>().is_busy());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1197,6 +1260,180 @@ mod ipc_tests {
         assert_eq!(flows_for_tooling(&flows_only, &data), Some(dev));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Closes the window of an app where a review found this, as its button does, once for each
+    /// answer: what was asked, and whether the window is closed. All of it is done by the loop
+    /// itself, for the stand-in of a window can't be used by two threads.
+    fn closes(found: &[Point], answers: &[Option<bool>]) -> (Vec<String>, bool) {
+        closes_while(found, answers, &[])
+    }
+
+    /// The same, and `late` is what a review finds, one of them while each question is there. The
+    /// person says yes to those questions first.
+    fn closes_while(
+        found: &[Point],
+        answers: &[Option<bool>],
+        late: &[Point],
+    ) -> (Vec<String>, bool) {
+        // Without the app's icon, which a build for development puts in the Dock when its loop
+        // starts: macOS lets only the first thread do that, and a test has another one.
+        let mut plain = mock_context(noop_assets());
+        *plain.config_mut() = context::<MockRuntime>().config().clone();
+        let app = app(mock_builder()).build(plain).unwrap();
+        tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        for (file, place, message) in found {
+            app.state::<publish::Publisher>()
+                .found(file, place, message);
+        }
+        let late = late.iter().map(|p| [p.0, p.1, p.2].map(str::to_owned));
+        {
+            let leaving = app.state::<leave::Leaving>();
+            let mut stand_in = leaving.stand_in.lock().unwrap();
+            stand_in.late = late.collect();
+            stand_in.answers = stand_in.late.iter().map(|_| true).collect();
+        }
+        let out = Arc::new(Mutex::new((vec![], true)));
+        let told = out.clone();
+        let mut answers: std::collections::VecDeque<_> = answers.iter().copied().collect();
+        let mut turns = 0;
+        app.run_return(move |app, event| {
+            goes_on(app, &event);
+            if let RunEvent::Exit = event {
+                // What a review finds now is not taken any more, unless nobody closed the window.
+                let publisher = app.state::<publish::Publisher>();
+                let had = publisher.open_points().len();
+                publisher.found("late.json", "/title", "It came too late.");
+                let more = publisher.open_points().len() - had;
+                assert_eq!(more == 0, told.lock().unwrap().1);
+            }
+            let leaving = app.state::<leave::Leaving>();
+            let mut stand_in = leaving.stand_in.lock().unwrap();
+            told.lock().unwrap().0.clone_from(&stand_in.asked);
+            if !matches!(event, RunEvent::MainEventsCleared) {
+                return;
+            }
+            // Each turn does one thing that the window was asked for: the closing, and what the
+            // answer asks for.
+            turns += 1;
+            if turns % 2 == 1 {
+                return;
+            }
+            let window = app.get_webview_window("main").unwrap();
+            match answers.pop_front() {
+                Some(answer) => {
+                    stand_in.answers.extend(answer);
+                    window.close().unwrap();
+                }
+                None => {
+                    told.lock().unwrap().1 = false;
+                    window.destroy().unwrap();
+                }
+            }
+        });
+        let out = out.lock().unwrap().clone();
+        out
+    }
+
+    /// A file, a place in it, and what must be fixed there.
+    type Point<'a> = (&'a str, &'a str, &'a str);
+
+    const POINT: Point = ("lite/sample-pack/1.1.0.json", "/title", "It says nothing.");
+
+    #[test]
+    fn says_what_is_not_remembered_before_the_window_is_closed() {
+        let (asked, closed) = closes(&[POINT], &[Some(true)]);
+        let [text] = &asked[..] else {
+            panic!("{asked:?}")
+        };
+        assert!(text.contains("will not be remembered"), "{text}");
+        let line = format!("{} {}: {}", POINT.0, POINT.1, POINT.2);
+        assert!(text.contains(&line), "{text}");
+        assert!(closed);
+    }
+
+    #[test]
+    fn the_window_stays_when_the_person_goes_back_and_asks_the_next_time() {
+        let (asked, closed) = closes(&[POINT], &[Some(false), Some(false)]);
+        assert_eq!((asked.len(), closed), (2, false));
+    }
+
+    #[test]
+    fn the_window_can_be_closed_after_the_person_went_back() {
+        let (asked, closed) = closes(&[POINT], &[Some(false), Some(true)]);
+        assert_eq!((asked.len(), closed), (2, true));
+    }
+
+    #[test]
+    fn nobody_is_asked_twice_at_once() {
+        let (asked, closed) = closes(&[POINT], &[None, None]);
+        assert_eq!((asked.len(), closed), (1, false));
+    }
+
+    #[test]
+    fn closes_without_a_word_when_nothing_is_open() {
+        assert_eq!(closes(&[], &[None]), (vec![], true));
+    }
+
+    #[test]
+    fn a_long_list_fits_in_the_question() {
+        let many: Vec<_> = (0..12)
+            .map(|n| format!("{n} {}", "x".repeat(600)))
+            .collect();
+        let found: Vec<_> = many.iter().map(|m| (POINT.0, "/title", &**m)).collect();
+        let (asked, _) = closes(&found, &[Some(true)]);
+        let lines: Vec<&str> = asked[0].lines().collect();
+        assert_eq!(lines.len(), 2 + 8 + 1, "{asked:?}");
+        assert!(lines.iter().all(|l| l.chars().count() <= 170), "{asked:?}");
+        let rest = "The whole list is in the publish window.";
+        assert_eq!(lines[10], format!("and 4 more, not shown here. {rest}"));
+        // One that is cut off is not shown whole either.
+        let (asked, _) = closes(&found[..1], &[Some(true)]);
+        assert_eq!(asked[0].lines().last(), Some(rest));
+        // And with all of it there, nothing is said of a rest.
+        let (asked, _) = closes(&[POINT], &[Some(true)]);
+        assert!(!asked[0].contains(rest), "{asked:?}");
+    }
+
+    #[test]
+    fn two_points_in_the_same_words_are_both_said() {
+        let other = (POINT.0, "/steps/0", POINT.2);
+        let (asked, _) = closes(&[POINT, other], &[Some(true)]);
+        assert_eq!(asked[0].matches(POINT.2).count(), 2, "{asked:?}");
+        assert!(asked[0].contains("/steps/0"), "{asked:?}");
+    }
+
+    #[test]
+    fn what_a_review_finds_while_the_person_is_asked_is_asked_too() {
+        let late = (POINT.0, "/steps/0", POINT.2);
+        for goes in [true, false] {
+            let (asked, closed) = closes_while(&[POINT], &[Some(goes)], &[late]);
+            // One question, and one more for what came during it.
+            assert_eq!((asked.len(), closed), (2, goes), "{asked:?}");
+            assert!(!asked[0].contains(late.1) && asked[1].contains(late.1));
+        }
+    }
+
+    #[test]
+    fn what_comes_late_counts_also_when_it_is_not_among_the_shown_ones() {
+        let many: Vec<_> = (0..12).map(|n| format!("/steps/{n}")).collect();
+        let found: Vec<_> = many.iter().map(|m| (POINT.0, &**m, POINT.2)).collect();
+        let (asked, closed) = closes_while(&found, &[Some(true)], &[POINT]);
+        assert_eq!((asked.len(), closed), (2, true));
+        assert!(asked[0].contains("and 4 more") && asked[1].contains("and 5 more"));
+    }
+
+    #[test]
+    fn the_page_asks_what_is_open() {
+        let w = window();
+        let open = || invoke(&w, "publish_open_points", json!({}));
+        assert_eq!(open(), Ok(json!([])));
+        let (file, place, message) = POINT;
+        w.state::<publish::Publisher>().found(file, place, message);
+        let point = json!({ "file": file, "place": place, "message": message });
+        assert_eq!(open(), Ok(json!([point])));
     }
 
     #[test]

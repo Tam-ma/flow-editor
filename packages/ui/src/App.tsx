@@ -71,10 +71,18 @@ import {
 import { isShortcut } from "./keys.ts";
 import { addNote, dropNotes, type Message, type Note } from "./messages.ts";
 import { useMode } from "./mode.ts";
-import type { ReviewFinding } from "./publish/host.ts";
+import type { OpenPoint, ReviewFinding } from "./publish/host.ts";
 import { PublishDialog, publishLabel } from "./publish/PublishDialog.tsx";
+import { forgets, lines } from "./publish/points.ts";
 import { notesOf, placeIn, sentences } from "./publish/review.ts";
-import { PublishSession, useFound, useLeft, useMerges, usePublishJob } from "./publish/session.ts";
+import {
+  PublishSession,
+  useFound,
+  useGoesOn,
+  useLeft,
+  useOpenPoints,
+  usePublishJob,
+} from "./publish/session.ts";
 import { RunMarksContext, SimulatedBadge } from "./run/marks.tsx";
 import { RunGoing } from "./run/RunGoing.tsx";
 import { RunPanel, runsAs } from "./run/RunPanel.tsx";
@@ -484,10 +492,10 @@ export function App(props: {
 
   const [publisher] = useState(() => new PublishSession(host.publisher));
   const publishJob = usePublishJob(publisher);
-  const unfinished = useLeft(publisher).length > 0;
-  const merges = useMerges(publisher);
+  const left = useLeft(publisher);
+  const goesOn = useGoesOn(publisher);
+  const openPoints = useOpenPoints(publisher);
   const found = useFound(publisher);
-  useEffect(() => void publisher.lookForLeft(), [publisher]);
   const [publishing, setPublishing] = useState(false);
   /** A dialog of the Versions view. */
   const [dialog, setDialog] = useState<ReactNode>(null);
@@ -551,6 +559,8 @@ export function App(props: {
     },
     [runs, publisher, writing],
   );
+  /** Asks before a restart; made further below. */
+  const leavesRef = useRef<(points: OpenPoint[] | null) => Promise<boolean>>(async () => false);
   // What a restart into a new version would lose, in every open flow, read when it is asked for.
   const release = useRelease(
     host.release,
@@ -572,6 +582,10 @@ export function App(props: {
     },
     watchWork,
     freezePage,
+    {
+      open: () => host.publisher.openPoints(),
+      leave: (points) => leavesRef.current(points),
+    },
   );
   const asking =
     question !== null ||
@@ -594,17 +608,29 @@ export function App(props: {
   useFocusInView();
   const askSeq = useRef(0);
   const ask = useCallback(
-    (title: string, body: string, choices: Choice[]) =>
+    (title: string, body: string, choices: Choice[], list?: string[]) =>
       new Promise<string | null>((resolve) => {
         const id = ++askSeq.current;
         const answer = (value: string | null) => {
           setQuestions((qs) => qs.filter((q) => q.id !== id));
           resolve(value);
         };
-        setQuestions((qs) => [...qs, { id, title, body, choices, answer }]);
+        setQuestions((qs) => [
+          ...qs,
+          { id, title, body, choices, answer, ...(list ? { list } : {}) },
+        ]);
       }),
     [],
   );
+  // Says what a restart forgets; whether the person restarts all the same.
+  leavesRef.current = async (points) => {
+    const choices = [
+      { label: "Close anyway", value: "close", danger: true },
+      { label: "Go back", value: "stay", first: true },
+    ];
+    const list = points ? lines(points) : undefined;
+    return (await ask("Close the editor to update?", forgets(points), choices, list)) === "close";
+  };
 
   /** A published version's text: read once for each commit, for it never changes. */
   const publishedTexts = useRef(new Map<string, string>());
@@ -2674,6 +2700,23 @@ export function App(props: {
       />
     ) : null;
 
+  /** Whether there is something to show of publishes, also without a draft. */
+  const hasPublishes =
+    !!publishJob || goesOn || left.length > 0 || openPoints.all.length > 0 || openPoints.unread;
+  /** The same window on either screen, which keeps what it says when the other one comes. */
+  const publishDialog = (target: typeof toPublish) =>
+    publishing ? (
+      <PublishDialog
+        key="publish"
+        host={host}
+        session={publisher}
+        target={target}
+        textOf={(file) => publishedFrom(publishJob?.from ?? null, file)?.store.getState().text}
+        onShow={(f) => void showFinding(f)}
+        onClose={() => setPublishing(false)}
+      />
+    ) : null;
+
   // Before the app's own copy is ready (and no developer folder is chosen), show the gate screen.
   if (host.github && github && !ownFolders && github.copy.state !== "ready") {
     return (
@@ -2683,9 +2726,18 @@ export function App(props: {
           actions={githubActions}
           inert={asking}
           onSettings={() => openSettings(false)}
+          publishes={
+            hasPublishes
+              ? {
+                  label: publishLabel(publishJob, false, left, goesOn),
+                  onOpen: () => setPublishing(true),
+                }
+              : null
+          }
         />
         {settingsDialog}
         {detailsDialog}
+        {publishDialog(null)}
         {question ? <QuestionDialog key={question.id} question={question} /> : null}
         {release.warning && host.release ? (
           <FirstRunNote
@@ -2760,15 +2812,8 @@ export function App(props: {
             openSeq.current++;
             setDupOpen(true);
           }}
-          {...(toPublish || publishJob || unfinished || merges.length
-            ? { onPublish: () => setPublishing(true) }
-            : {})}
-          publishLabel={publishLabel(
-            publishJob,
-            toPublish?.open.published ?? false,
-            unfinished,
-            merges,
-          )}
+          {...(toPublish || hasPublishes ? { onPublish: () => setPublishing(true) } : {})}
+          publishLabel={publishLabel(publishJob, toPublish?.open.published ?? false, left, goesOn)}
           canImport={!!checkout && !switching}
           panels={panels}
           onPanel={togglePanel}
@@ -3006,17 +3051,7 @@ export function App(props: {
       ) : null}
       {settingsDialog}
       {detailsDialog}
-      {publishing ? (
-        <PublishDialog
-          host={host}
-          session={publisher}
-          target={toPublish}
-          merges={merges}
-          textOf={(file) => publishedFrom(publishJob?.from ?? null, file)?.store.getState().text}
-          onShow={(f) => void showFinding(f)}
-          onClose={() => setPublishing(false)}
-        />
-      ) : null}
+      {publishDialog(toPublish)}
       {dialog}
       {release.warning && host.release ? (
         <FirstRunNote

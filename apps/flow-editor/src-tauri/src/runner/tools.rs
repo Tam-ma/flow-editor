@@ -17,7 +17,7 @@ use sha2::{Digest, Sha512};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -331,9 +331,12 @@ fn new_home() -> std::io::Result<PathBuf> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
+    // Two may be made at the very same time, as the clock has it.
+    static COUNT: AtomicU64 = AtomicU64::new(0);
     let home = std::env::temp_dir().join(format!(
-        "tamma-flow-editor-tools-{}-{now:x}",
-        std::process::id()
+        "tamma-flow-editor-tools-{}-{now:x}-{}",
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
     ));
     make_private(&home)?;
     Ok(home)
@@ -470,6 +473,15 @@ pub(crate) async fn tools_read<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn two_homes_at_the_same_time_are_two() {
+        let homes =
+            [(); 4].map(|_| std::thread::spawn(|| [(); 50].map(|_| super::new_home().unwrap())));
+        for home in homes.into_iter().flat_map(|h| h.join().unwrap()) {
+            std::fs::remove_dir(home).unwrap();
+        }
+    }
+
     use super::*;
     use crate::github::Ask;
     #[cfg(unix)]
@@ -546,6 +558,17 @@ echo '{{}}' > "{at}/.package-lock.json""#,
         )
     }
 
+    /// Starts getting them. A process that another test starts meanwhile may hold the lock for a
+    /// moment: then again, and not for ever.
+    fn get(runner: &Runner, found: &Found) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while let Err(e) = runner.get_tools(found, runner.tools_epoch()) {
+            let busy = e.kind == crate::flows::ErrorKind::Busy;
+            assert!(busy && Instant::now() < until, "{e:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// Reads until `done` says so, and not for ever.
     fn read_until(runner: &Runner, done: impl Fn(&Progress) -> bool) -> Progress {
         let end = Instant::now() + Duration::from_secs(20);
@@ -585,7 +608,7 @@ echo '{{}}' > "{at}/.package-lock.json""#,
         assert!(runner.tools_needed(&theirs).is_none());
         // Asked for all the same, as a page that still shows an older release asks: there is
         // nothing to get, which is no failure, and nothing is started.
-        runner.get_tools(&theirs, runner.tools_epoch()).unwrap();
+        get(&runner, &theirs);
         assert!(runner.read_tools(Duration::ZERO).is_none());
         assert!(!dir.join("cache/_npx").exists());
         let _ = fs::remove_dir_all(&dir);
@@ -603,10 +626,12 @@ wait"#;
         let (runner, found) = first_run(&dir, npx);
         let lock = dir.join("config/lite-runner.lock");
         let cache = dir.join("cache");
-        runner.get_tools(&found, runner.tools_epoch()).unwrap();
-        soon("npx started", || cache.join("child").is_file());
-        let read = |name: &str| fs::read_to_string(cache.join(name)).unwrap();
-        soon("npx said its home", || !read("home").trim().is_empty());
+        get(&runner, &found);
+        let read = |name: &str| fs::read_to_string(cache.join(name)).unwrap_or_default();
+        // It is there before anything is in it.
+        soon("npx said its home and what it started", || {
+            ["home", "child"].iter().all(|f| read(f).ends_with('\n'))
+        });
         let home = PathBuf::from(read("home").trim());
         let child: u32 = read("child").trim().parse().unwrap();
         assert!(crate::runner::is_running(child));
@@ -661,9 +686,9 @@ echo {version}"#,
         );
         assert!(runner.read_tools(Duration::ZERO).is_none(), "nothing yet");
 
-        runner.get_tools(&found, runner.tools_epoch()).unwrap();
+        get(&runner, &found);
         // Asked again while it goes: it is the same one.
-        runner.get_tools(&found, runner.tools_epoch()).unwrap();
+        get(&runner, &found);
         let p = read_until(
             &runner,
             |p| matches!(p, Progress::Getting { done, .. } if *done >= 5000),
@@ -697,7 +722,7 @@ echo {version}"#,
 
         // There: nothing is started again.
         fs::remove_file(cache.join("args")).unwrap();
-        runner.get_tools(&found, runner.tools_epoch()).unwrap();
+        get(&runner, &found);
         assert!(!cache.join("args").exists());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -721,7 +746,7 @@ echo {version}"#,
             version = version(),
         );
         let (runner, found) = first_run(&dir, &npx);
-        runner.get_tools(&found, runner.tools_epoch()).unwrap();
+        get(&runner, &found);
         read_until(&runner, |p| matches!(p, Progress::Ready));
         let read = |name: &str| fs::read_to_string(dir.join("cache").join(name)).unwrap();
         assert_eq!(read("registry").trim(), "https://registry.npmjs.org/");
@@ -754,7 +779,7 @@ sleep 30"#;
         assert!(!started.exists(), "npx was started after the stop");
         assert!(crate::runner::lite::turn(&lock, "another", Duration::from_secs(10)).is_ok());
         // A start that began after the stop goes on.
-        runner.get_tools(&found, runner.tools_epoch()).unwrap();
+        get(&runner, &found);
         soon("npx started", || started.is_file());
         runner.stop_tools();
         let _ = fs::remove_dir_all(&dir);
@@ -770,7 +795,7 @@ sleep 30"#;
             unpacked(&dir)
         );
         let (runner, found) = first_run(&dir, &npx);
-        runner.get_tools(&found, runner.tools_epoch()).unwrap();
+        get(&runner, &found);
         let p = read_until(&runner, |p| matches!(p, Progress::Failed { .. }));
         let Progress::Failed { details } = p else {
             unreachable!()
@@ -789,7 +814,7 @@ sleep 30"#;
         fs::write(at.join("wrangler/package.json"), said).unwrap();
         fs::write(at.join(".package-lock.json"), "{}").unwrap();
         assert!(runner.tools_needed(&found).is_some());
-        runner.get_tools(&found, runner.tools_epoch()).unwrap();
+        get(&runner, &found);
         read_until(&runner, |p| matches!(p, Progress::Ready));
         assert!(runner.tools_needed(&found).is_none());
         let _ = fs::remove_dir_all(&dir);
@@ -802,7 +827,7 @@ sleep 30"#;
         let npx = format!("{}\nkill -9 $$", unpacked(&dir));
         let (runner, found) = first_run(&dir, &npx);
         let lock = dir.join("config/lite-runner.lock");
-        runner.get_tools(&found, runner.tools_epoch()).unwrap();
+        get(&runner, &found);
         // Nobody asks how it goes: it is over all the same, and lets go of the lock and its home.
         soon("let go of the lock", || {
             crate::runner::lite::turn(&lock, "another", Duration::ZERO).is_ok()
@@ -822,7 +847,7 @@ sleep 30"#;
 echo "npm error network request to https://registry.npmjs.org/wrangler failed" >&2
 exit 1"#;
         let (runner, found) = first_run(&dir, npx);
-        runner.get_tools(&found, runner.tools_epoch()).unwrap();
+        get(&runner, &found);
         let p = read_until(&runner, |p| matches!(p, Progress::Failed { .. }));
         let Progress::Failed { details } = p else {
             unreachable!()
@@ -831,7 +856,7 @@ exit 1"#;
         assert!(details.contains("registry.npmjs.org"), "{details}");
         assert!(runner.tools_needed(&found).is_some());
         // Tried again, it starts again.
-        runner.get_tools(&found, runner.tools_epoch()).unwrap();
+        get(&runner, &found);
         let p = read_until(&runner, |p| matches!(p, Progress::Failed { .. }));
         assert!(matches!(p, Progress::Failed { .. }));
         let _ = fs::remove_dir_all(&dir);
@@ -848,17 +873,8 @@ exit 1"#;
         let e = runner.get_tools(&found, runner.tools_epoch()).unwrap_err();
         assert_eq!(e.kind, crate::flows::ErrorKind::Busy, "{e:?}");
         drop(first);
-        // Let go: it starts, once a process another test forks meanwhile has let go too.
-        let until = Instant::now() + Duration::from_secs(10);
-        loop {
-            match runner.get_tools(&found, runner.tools_epoch()) {
-                Ok(()) => break,
-                Err(e) if e.kind == crate::flows::ErrorKind::Busy && Instant::now() < until => {
-                    std::thread::sleep(Duration::from_millis(50))
-                }
-                Err(e) => panic!("{e:?}"),
-            }
-        }
+        // Let go: it starts.
+        get(&runner, &found);
         runner.stop_tools();
         let _ = fs::remove_dir_all(&dir);
     }

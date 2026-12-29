@@ -7,8 +7,8 @@
 //! look, download, restart. Only an installed release updates itself: never a build of
 //! `tauri dev`, nor one outside an installed app.
 //!
-//! A restart is one move with the page ([`Pending::reserve`]): the host holds its work (no run,
-//! publish or merge starts, and it is refused while one is under way), the page freezes and reads
+//! A restart is one move with the page ([`Pending::reserve`]): the host holds its work (no run
+//! or publish starts, and it is refused while one is under way), the page freezes and reads
 //! its own once more, and the restart goes on only with the token of the hold and the page's word
 //! that nothing is unsaved. The hold lasts until the install fails or the editor ends.
 
@@ -113,7 +113,7 @@ impl Pending {
 
     /// The restart, from its hold to the install: whatever stops it after the hold was taken
     /// (`on`, the build no longer an installed one; unsaved work; the install) lets go of the hold
-    /// and of the work, so runs, publishes and merges start again. Another's token lets go of
+    /// and of the work, so runs and publishes start again. Another's token lets go of
     /// nothing. When the install is done, the work stays held until the editor ends.
     pub fn restart(
         &self,
@@ -153,7 +153,7 @@ impl Pending {
 }
 
 /// A token nobody can guess from the ones before.
-fn token() -> String {
+pub(crate) fn token() -> String {
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u128(
         std::time::SystemTime::now()
@@ -303,7 +303,7 @@ fn percent(progress: Channel<Option<u64>>) -> impl FnMut(usize, Option<u64>) {
     }
 }
 
-/// The work a restart holds: runs, and publishes with their merges. Without a publisher to ask,
+/// The work a restart holds: runs and publishes. Without a publisher to ask,
 /// nobody can say none is under way, and the restart is refused.
 fn with_work<R: Runtime, T>(
     app: &AppHandle<R>,
@@ -325,7 +325,7 @@ pub fn forget<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Holds the host's work for a restart into what is downloaded; the token of the hold. Refused
-/// (`busy`) while a run, a publish or a merge is under way.
+/// (`busy`) while a run or a publish is under way.
 #[tauri::command]
 pub fn release_reserve<R: Runtime>(
     app: AppHandle<R>,

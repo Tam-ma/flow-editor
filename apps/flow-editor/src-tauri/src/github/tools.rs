@@ -3318,10 +3318,9 @@ pub mod tests {
         let serve = |l: TcpListener, answer: String| {
             std::thread::spawn(move || {
                 let (mut s, _) = l.accept().unwrap();
-                let mut asked = vec![0; 8192];
-                let n = s.read(&mut asked).unwrap();
+                let asked = crate::stand_in::whole(&mut s);
                 s.write_all(answer.as_bytes()).unwrap();
-                String::from_utf8_lossy(&asked[..n]).to_ascii_lowercase()
+                asked.to_ascii_lowercase()
             })
         };
         let at_api = serve(

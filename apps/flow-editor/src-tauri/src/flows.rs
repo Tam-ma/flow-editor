@@ -112,6 +112,8 @@ pub enum ErrorKind {
     Outside,
     /// A run is still going.
     Busy,
+    /// A note of an earlier publish has the version.
+    Held,
     /// The source has no runner here.
     NoRunner,
     /// Any other file error.
@@ -428,19 +430,32 @@ pub const LIMIT: u64 = 4 * 1024 * 1024;
 /// The text of a regular file of at most [`LIMIT`]. Anything else (a folder, a pipe, a
 /// device) is refused before it is opened: opening or reading one may never end.
 pub fn read_small(file: &Path, name: &Path) -> Result<String, HostError> {
+    String::from_utf8(read_bytes(file, name, LIMIT)?).map_err(|_| refuse(name, "is not UTF-8 text"))
+}
+
+fn refuse(name: &Path, why: &str) -> HostError {
+    HostError::new(ErrorKind::Io, format!("{} {why}", name.display()))
+}
+
+/// The same, whatever is in it, of at most `limit` bytes when there is a limit.
+pub fn read_bytes(
+    file: &Path,
+    name: &Path,
+    limit: impl Into<Option<u64>>,
+) -> Result<Vec<u8>, HostError> {
     use std::io::Read;
-    let refuse = |why: &str| HostError::new(ErrorKind::Io, format!("{} {why}", name.display()));
     if !fs::metadata(file).map_err(|e| io_error(e, file))?.is_file() {
-        return Err(refuse("is not a file"));
+        return Err(refuse(name, "is not a file"));
     }
+    let most = limit.into().unwrap_or(u64::MAX);
     let mut bytes = vec![];
     fs::File::open(file)
-        .and_then(|f| f.take(LIMIT + 1).read_to_end(&mut bytes))
+        .and_then(|f| f.take(most.saturating_add(1)).read_to_end(&mut bytes))
         .map_err(|e| io_error(e, file))?;
-    if bytes.len() as u64 > LIMIT {
-        return Err(refuse("is larger than 4 MiB"));
+    if bytes.len() as u64 > most {
+        return Err(refuse(name, "is larger than 4 MiB"));
     }
-    String::from_utf8(bytes).map_err(|_| refuse("is not UTF-8 text"))
+    Ok(bytes)
 }
 
 /// How a write treats a file that is already there.
@@ -606,8 +621,9 @@ mod mode {
 
 type Step<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 
-/// Moves `from` to `to`, in one step, and never in place of another file.
-fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+/// Moves `from` to `to`, in one step, and never in place of another file. On some disks
+/// `from` stays too.
+pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     move_new(from, to, &rename_exclusive, &|from, to| {
         fs::hard_link(from, to)
     })

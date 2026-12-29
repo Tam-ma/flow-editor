@@ -49,7 +49,8 @@ pub(super) struct Heard {
     pub model: String,
 }
 
-type Args = fn(&Shell, &Tool, &Question, &Path) -> Result<Vec<OsString>, End>;
+/// The arguments, with the model when they name one.
+type Args = fn(&Shell, &Tool, &Question, &Path) -> Result<(Vec<OsString>, Option<String>), End>;
 /// An answer, with the model when it is named; or why there is none that counts.
 type Answered = Result<(String, Option<String>), &'static str>;
 
@@ -65,11 +66,9 @@ struct Kind {
     hear: fn(&[Value]) -> Answered,
     /// Whether there are instructions of the person's that it heeds in any case.
     personal: fn() -> bool,
-    /// The model it will use, for one that does not say it.
-    model: fn(&Shell, &Tool) -> Option<String>,
 }
 
-/// The first that is ready is used, unless the person chose one.
+/// The first that is ready is offered, unless the person chose one.
 static KINDS: [Kind; 2] = [
     Kind {
         id: "claude",
@@ -83,11 +82,10 @@ static KINDS: [Kind; 2] = [
             let mut args: Vec<OsString> = CLAUDE.iter().map(Into::into).collect();
             args.extend(["--json-schema".into(), q.schema.to_string().into()]);
             args.extend(["--system-prompt".into(), q.instructions.into()]);
-            Ok(args)
+            Ok((args, None))
         },
         hear: claude,
         personal: || false,
-        model: |_, _| None,
     },
     Kind {
         id: "codex",
@@ -97,7 +95,6 @@ static KINDS: [Kind; 2] = [
         args: codex_args,
         hear: codex,
         personal: || codex_home().is_some_and(|dir| has_words(&dir)),
-        model: codex_model,
     },
 ];
 
@@ -227,7 +224,12 @@ const ACTS: [&str; 24] = [
     "workspace_dependencies",
 ];
 
-fn codex_args(shell: &Shell, tool: &Tool, q: &Question, own: &Path) -> Result<Vec<OsString>, End> {
+fn codex_args(
+    shell: &Shell,
+    tool: &Tool,
+    q: &Question,
+    own: &Path,
+) -> Result<(Vec<OsString>, Option<String>), End> {
     let (schema, words) = (own.join("schema.json"), own.join("instructions.md"));
     fs::write(&schema, q.schema.to_string()).map_err(|e| e.to_string())?;
     fs::write(&words, q.instructions).map_err(|e| e.to_string())?;
@@ -261,14 +263,19 @@ fn codex_args(shell: &Shell, tool: &Tool, q: &Question, own: &Path) -> Result<Ve
         .filter(|l| !l.contains(" removed "))
         .filter_map(|l| l.split_whitespace().next())
         .collect();
+    // Every version has some of them: with none, this is not the list of what it can do.
+    if !ACTS.iter().any(|p| known.contains(p)) {
+        return Err("Codex does not say what it can do".into());
+    }
     for part in ACTS.iter().filter(|p| known.contains(p)) {
         args.extend(["--disable".into(), (*part).into()]);
     }
-    if let Some(model) = codex_model(shell, tool) {
+    let model = codex_model(shell, tool);
+    if let Some(model) = &model {
         args.extend(["--model".into(), model.into()]);
     }
     args.push("-".into());
-    Ok(args)
+    Ok((args, model))
 }
 
 /// The model Codex takes first, of those it offers. Its answers do not name it.
@@ -388,23 +395,19 @@ impl Reviewer {
         self.kind.id
     }
 
-    /// The one that was chosen, or else the first that is ready; or why there is none.
-    pub fn find(shell: &Shell, finder: &Finder, wanted: Option<&str>) -> Result<Reviewer, String> {
-        let mut why = vec![];
-        for kind in KINDS.iter().filter(|k| wanted.is_none_or(|w| w == k.id)) {
-            match kind.ready(shell, finder) {
-                Ok((tool, name)) => {
-                    return Ok(Reviewer {
-                        kind,
-                        tool,
-                        name,
-                        personal: (kind.personal)(),
-                    })
-                }
-                Err(e) => why.push(format!("{}: {e}", kind.name)),
-            }
-        }
-        Err(why.join(" "))
+    /// The one with this id; or why it cannot review.
+    pub fn find(shell: &Shell, finder: &Finder, id: &str) -> Result<Reviewer, String> {
+        let kind = KINDS.iter().find(|k| k.id == id);
+        let kind = kind.ok_or("that agent is not known")?;
+        let (tool, name) = kind
+            .ready(shell, finder)
+            .map_err(|e| format!("{}: {e}", kind.name))?;
+        Ok(Reviewer {
+            kind,
+            tool,
+            name,
+            personal: (kind.personal)(),
+        })
     }
 
     /// Asks it. Nothing more is known of the answer than that there is one.
@@ -412,9 +415,7 @@ impl Reviewer {
         let own = shell.files.dir.join("review");
         let empty = own.join("empty");
         fs::create_dir_all(&empty).map_err(|e| e.to_string())?;
-        let about = own.join("about.json");
-        fs::write(&about, question.about).map_err(|e| e.to_string())?;
-        let args = (self.kind.args)(shell, &self.tool, question, &own)?;
+        let (args, asked) = (self.kind.args)(shell, &self.tool, question, &own)?;
         let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
         let mut env = home();
         env.extend(
@@ -430,7 +431,7 @@ impl Reviewer {
             env,
             at_most: AT_MOST,
             most: MOST,
-            input: Some(&about),
+            input: Some(question.about.as_bytes()),
             ..Run::default()
         };
         let said = shell.run(&self.tool, &args, &run)?;
@@ -441,14 +442,19 @@ impl Reviewer {
             ..Failure::default()
         };
         if !said.ok() {
-            return Err(no("it ended with an error").into());
+            let part = said.code == Some(0);
+            let why = if part {
+                &said.why()
+            } else {
+                "it ended with an error"
+            };
+            return Err(no(why).into());
         }
         let events = events(&said.out).ok_or_else(|| no("not all it wrote can be read"))?;
         let (answer, model) = (self.kind.hear)(&events).map_err(no)?;
-        let model = model.or_else(|| (self.kind.model)(shell, &self.tool));
         Ok(Heard {
             answer,
-            model: model.unwrap_or_else(|| "not known".into()),
+            model: model.or(asked).unwrap_or_else(|| "not known".into()),
         })
     }
 }

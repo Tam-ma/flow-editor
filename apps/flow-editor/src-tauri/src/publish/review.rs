@@ -4,13 +4,11 @@
 use super::agent::{Question, Reviewer};
 use super::check::sha256;
 use super::shell::{hidden, End, Shell};
-use super::{left, strict, Flow};
+use super::{strict, Flow};
+use crate::release::token;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
 
 const INSTRUCTIONS: &str = include_str!("review.md");
 
@@ -48,27 +46,28 @@ pub struct FileHash {
 }
 
 /// A finding, and whether the review that is shown made it or one before.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Found {
     #[serde(flatten)]
     pub finding: Finding,
     pub earlier: bool,
-    /// What must be fixed, by what it is: its file, its place and its words, as they were noted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// What must be fixed, by what it is: its file, its place and its words, as they were found.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
 }
 
 /// How the review of a publish stands.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Review {
-    /// The agent that made it, its name with its version, and its model.
+    /// The agent that made it, or was to make it; its name with its version, and its model, when it
+    /// did.
     pub agent: Option<String>,
     pub name: Option<String>,
     pub model: Option<String>,
     /// The agent has personal instructions of the person's, which no option of it leaves out. That
     /// there are some is all that is known of them here.
     pub personal: bool,
-    /// Why there is no review that counts. The others are empty then.
+    /// Why there is no review that counts. There are no findings then.
     pub why: Option<String>,
     /// What the agent itself said when it failed, as it is: only for this window.
     pub details: Vec<String>,
@@ -78,13 +77,6 @@ pub struct Review {
     pub findings: Vec<Found>,
     /// What an earlier review found, and this one no longer, in a file that has changed since.
     pub fixed: Vec<Found>,
-    /// Why nothing goes out with it, whatever is said, until a review is done again: what the
-    /// reviews before it found could not be read.
-    #[serde(default)]
-    pub history: Option<String>,
-    /// How many times what was found was damaged on this computer, as this review saw it.
-    #[serde(default)]
-    pub damages: u64,
 }
 
 /// A finding that is published all the same.
@@ -100,13 +92,11 @@ pub struct Kept {
 pub struct Answers {
     #[serde(default)]
     pub kept: Vec<Kept>,
-    /// Why it goes out without a review.
-    #[serde(default)]
-    pub skipped: Option<String>,
 }
 
 /// Text of a model or a person on one line, without anything that shows as something else, and
-/// without a sign-in or the places on this computer.
+/// without what may be a sign-in in a web address, and without the paths of the home and the
+/// temporary folder.
 fn plain(text: &str) -> String {
     let hides = |c: &char| !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
     let words = |t: &str| {
@@ -150,12 +140,8 @@ impl Review {
             all.next().is_some_and(|k| reason(&k.reason).is_some()) && all.next().is_none()
         };
         let must = |f: &Found| f.finding.severity == Severity::MustFix;
-        let skipped = answers.skipped.as_deref().and_then(reason);
-        if self.history.is_some() {
-            return Some("review it again: what earlier reviews found could not be read");
-        }
-        if self.why.is_some() && skipped.is_none() {
-            return Some("say in a short line why it is published without a review");
+        if self.why.is_some() {
+            return Some("review it again: nothing goes out without a review");
         }
         if self
             .findings
@@ -245,6 +231,14 @@ fn about(
     None
 }
 
+/// The question with a value of its own as the last thing in it. An agent that read only a part
+/// does not know it: that all was written says nothing of that, since a pipe takes much that nobody
+/// reads.
+fn ended(about: &str, end: &str) -> String {
+    let open = about.strip_suffix('}').expect("the question is an object");
+    format!("{open},\"end\":{}}}", json!(end))
+}
+
 /// The form of an answer. Both agents hold their model to it, and [`read`] holds them to it.
 fn schema() -> Value {
     let text = json!({ "type": "string" });
@@ -261,10 +255,11 @@ fn schema() -> Value {
     json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["files", "findings"],
+        "required": ["files", "findings", "end"],
         "properties": {
             "files": { "type": "array", "items": text },
             "findings": { "type": "array", "items": finding },
+            "end": text,
         },
     })
 }
@@ -282,13 +277,14 @@ fn object<'a, const N: usize>(value: &'a Value, names: [&str; N]) -> Option<[&'a
 struct Answer {
     files: Vec<String>,
     findings: Vec<Finding>,
+    end: String,
 }
 
 impl Answer {
     /// Read by hand: serde also takes a list for an object, and what is left out for null.
     fn read(answer: &str) -> Option<Answer> {
         let answer = strict::json(answer)?;
-        let [files, findings] = object(&answer, ["files", "findings"])?;
+        let [files, findings, end] = object(&answer, ["files", "findings", "end"])?;
         let text = |v: &Value| v.as_str().map(str::to_owned);
         let finding = |v: &Value| {
             let names = ["file", "pointer", "severity", "message", "change"];
@@ -315,14 +311,21 @@ impl Answer {
                 .iter()
                 .map(finding)
                 .collect::<Option<_>>()?,
+            end: text(end)?,
         })
     }
 }
 
 /// The findings in an answer, when all of it is as asked. Anything else is no review: it is never
-/// taken for one that found nothing.
-fn read(answer: &str, flows: &[Flow]) -> Result<Vec<Finding>, String> {
+/// taken for one that found nothing. `end` is what stood at the end of the question.
+fn read(answer: &str, flows: &[Flow], end: &str) -> Result<Vec<Finding>, String> {
     let answer = Answer::read(answer).ok_or("its answer has not the form that was asked for")?;
+    if answer.end != end {
+        return Err(
+            "it did not give back the end of what it was asked, so it may have read only a part"
+                .into(),
+        );
+    }
     let given: BTreeMap<&str, &Flow> = flows.iter().map(|f| (&*f.chosen.file, f)).collect();
     let said: BTreeSet<&str> = answer.files.iter().map(|f| &**f).collect();
     if answer.files.len() != given.len() || !said.iter().eq(given.keys()) {
@@ -360,8 +363,10 @@ fn is_there(text: &str, pointer: &str) -> bool {
     serde_json::from_str::<Value>(text).is_ok_and(|doc| doc.pointer(pointer).is_some())
 }
 
-/// One that must be fixed, and the contents of its file in which a review has found it.
-#[derive(Debug, Serialize, Deserialize)]
+/// One that must be fixed, and the contents of its file in which a review has found it. Those that
+/// the person said why of, and that were sent so, are not among them any more: the answer is for
+/// them, and for no others.
+#[derive(Debug, Clone)]
 struct Old {
     finding: Finding,
     hashes: BTreeSet<String>,
@@ -369,214 +374,125 @@ struct Old {
     fixed: bool,
     /// That it was fixed was shown, and those contents were sent: it is not shown as fixed again.
     /// It is still kept, for the contents it was found in.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     told: bool,
 }
 
 impl Old {
-    /// Whether it is one that this app would have noted.
-    fn fits(&self) -> bool {
-        let f = &self.finding;
-        let said = |text: &str| reason(text).is_some_and(|r| r == text);
-        f.severity == Severity::MustFix
-            && left::parts(&f.file).is_some()
-            && f.pointer.as_deref().is_none_or(|p| p.starts_with('/'))
-            && said(&f.message)
-            && said(&f.change)
-            && !self.hashes.is_empty()
-            && self.hashes.iter().all(|h| left::is_hash(h))
+    fn new(finding: Finding, hash: &str) -> Old {
+        Old {
+            finding,
+            hashes: [hash.to_owned()].into(),
+            fixed: false,
+            told: false,
+        }
     }
 }
 
-/// The note of them, beside the notes of the pull requests and under their lock.
-const NOTE: &str = "findings.json";
-
 /// What the reviews have found so far that must be fixed: by its file, whatever the file was
-/// published with and under which name. It is noted on this computer, so that closing the app
-/// forgets none of it; without a place for it, only for as long as the app is open.
+/// published with and under which name. It is kept only here, for as long as the editor is open:
+/// the person is told so before it is closed.
 #[derive(Debug, Default)]
 pub struct Past {
-    dir: Option<PathBuf>,
     kept: Vec<Old>,
-    /// How many times the note was damaged, as it was read last.
-    damages: u64,
-    /// That a review was done again, and once what it found is noted, none is needed any more.
-    clearing: bool,
+    /// The editor is being closed, and the person was told of all there was: what a review finds
+    /// now could be told to nobody.
+    closing: bool,
+}
+
+/// A thing that must still be fixed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Open {
+    pub file: String,
+    /// Where in the file, as a JSON pointer: two may be in the same words.
+    pub place: Option<String>,
+    pub message: String,
 }
 
 impl Past {
-    pub(super) fn keep_in(&mut self, dir: PathBuf) {
-        self.dir = Some(dir);
-    }
-
-    /// Takes in a new review, and gives it with what is left of those before. What must be fixed in
-    /// a file stays with the contents it was found in, whatever a later answer says; and only a
-    /// review can tell that a changed file no longer has it. When what was found before cannot be
-    /// read, this is no review: it is never taken for nothing to fix. `asked` says that the agent
-    /// was asked for it just now: an answer from before is no review of what is known now.
-    pub(super) fn with(&mut self, review: Review, flows: &[Flow], asked: bool) -> Review {
-        let found = review.clone();
-        let mixed = self.noted(|past| {
-            let mut review = past.mix(review, flows);
-            review.damages = past.damages;
-            let needed = past.dir.as_ref().is_some_and(|d| d.join(NEEDED).exists());
-            if needed && asked && review.why.is_none() {
-                // A review was done again: what was lost is found anew from here on, once what it
-                // found is noted.
-                past.clearing = true;
-            } else if needed {
-                review.history = Some(LOST.into());
-            }
-            review
-        });
-        // What the agent found is shown all the same, and nothing goes out with it.
-        mixed.unwrap_or_else(|why| Review {
-            history: Some(why),
-            ..ided(found)
+    /// What must still be fixed: no review of a changed file has said that it is gone, and there are
+    /// contents with it of which the person has not said why they are sent as they are.
+    pub(super) fn open(&self) -> Vec<Open> {
+        let open = |o: &&Old| !o.fixed;
+        let all = self.kept.iter().filter(open);
+        all.map(|o| Open {
+            file: o.finding.file.clone(),
+            place: o.finding.pointer.clone(),
+            message: o.finding.message.clone(),
         })
+        .collect()
     }
 
-    /// When a review is said yes to, that review again when it is not what is known now: another
-    /// editor found something in these contents meanwhile, or what was found was damaged since.
-    /// When that cannot be read, nothing goes out with it.
-    pub(super) fn again(&mut self, review: &Review, flows: Option<&[Flow]>) -> Option<Review> {
-        let blocked = |why: String| Review {
-            history: Some(why),
-            ..review.clone()
-        };
-        match self.noted(|past| {
-            let needed = past.dir.as_ref().is_some_and(|d| d.join(NEEDED).exists());
-            if needed || past.damages != review.damages {
-                return Some(blocked(LOST.into()));
-            }
-            past.missing(review, flows)
-        }) {
-            Ok(again) => again,
-            Err(why) => Some(blocked(why)),
+    /// Decides that the editor is closed, unless something must be fixed that the person was not
+    /// `told`: then gives all there is. No review is taken in between or after it.
+    pub(super) fn close(&mut self, told: &[Open]) -> Result<(), Vec<Open>> {
+        let open = self.open();
+        if open.iter().any(|point| !told.contains(point)) {
+            return Err(open);
         }
+        self.closing = true;
+        Ok(())
     }
 
-    fn missing(&self, review: &Review, flows: Option<&[Flow]>) -> Option<Review> {
-        let shown: BTreeSet<&str> = review
-            .findings
-            .iter()
-            .filter_map(|f| f.id.as_deref())
-            .collect();
+    /// It was not closed after all.
+    pub(super) fn stay(&mut self) {
+        self.closing = false;
+    }
+
+    #[cfg(test)]
+    pub(super) fn found(&mut self, file: &str, place: &str, message: &str) {
+        if self.closing {
+            return;
+        }
+        let finding = Finding {
+            file: file.into(),
+            pointer: Some(place.into()),
+            severity: Severity::MustFix,
+            message: message.into(),
+            change: "Say it.".into(),
+        };
+        self.kept.push(Old::new(finding, "some contents"));
+    }
+
+    /// The person has said why each of these is as it is, and they are sent: what that review
+    /// showed is forgotten for the contents that were sent, and only for them. Found in other
+    /// contents too, it stays with those.
+    pub(super) fn forget(&mut self, review: &Review) {
+        let ids = |all: &[Found]| -> BTreeSet<String> {
+            all.iter().filter_map(|f| f.id.clone()).collect()
+        };
+        let (shown, fixed) = (ids(&review.findings), ids(&review.fixed));
         let now: BTreeMap<&str, &str> = review
             .files
             .iter()
             .map(|f| (&*f.path, &*f.sha256))
             .collect();
-        let more: Vec<Found> = self
-            .kept
-            .iter()
-            .filter(|old| {
-                let hash = now.get(&*old.finding.file);
-                hash.is_some_and(|h| old.hashes.contains(*h))
-                    && !shown.contains(&*ident(&old.finding))
-            })
-            .map(|old| earlier(&old.finding, flows))
-            .collect();
-        if more.is_empty() {
-            return None;
-        }
-        let mut review = review.clone();
-        review.findings.extend(more);
-        Some(review)
-    }
-
-    /// The person has said why each of these is as it is, and they are sent: what that review
-    /// showed is forgotten for the contents that were sent, and only for them. Found in other
-    /// contents too, it stays with those; and nothing that was found after it is forgotten. When
-    /// that cannot be noted, they come back with the next publish of the same files: not one is
-    /// lost.
-    pub(super) fn forget(&mut self, review: &Review) -> Result<(), String> {
-        let ids = |all: &[Found]| -> BTreeSet<String> {
-            all.iter().filter_map(|f| f.id.clone()).collect()
-        };
-        let (shown, fixed) = (ids(&review.findings), ids(&review.fixed));
-        let now: BTreeMap<String, String> = review
-            .files
-            .iter()
-            .map(|f| (f.path.clone(), f.sha256.clone()))
-            .collect();
-        self.noted(|past| {
-            past.kept.retain_mut(|old| {
-                let id = ident(&old.finding);
-                if shown.contains(&id) {
-                    if let Some(hash) = now.get(&old.finding.file) {
-                        old.hashes.remove(hash);
-                    }
-                }
-                if old.fixed && fixed.contains(&id) {
-                    old.told = true;
-                }
-                !old.hashes.is_empty()
-            });
-        })
-    }
-
-    /// Does `change` with what is noted, under the lock, and notes what comes of it.
-    fn noted<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> Result<T, String> {
-        let Some(dir) = self.dir.clone() else {
-            return Ok(change(self));
-        };
-        let failed = |e: io::Error| {
-            format!(
-                "what earlier reviews found cannot be noted on this computer ({e}): review again"
-            )
-        };
-        self.clearing = false;
-        let _one = left::lock(&dir).map_err(failed)?;
-        let file = dir.join(NOTE);
-        self.damages = damages(&dir).map_err(failed)?;
-        let mut damaged = false;
-        self.kept = match fs::read(&file) {
-            Ok(text) => {
-                let kept = left::read::<Vec<Old>>(&text);
-                match kept.filter(|k| k.iter().all(Old::fits)) {
-                    Some(kept) => kept,
-                    None => {
-                        // Noted first: until a review is done again, it is known that one is
-                        // needed, and a yes to a review from before is not taken.
-                        fs::write(dir.join(NEEDED), b"").map_err(failed)?;
-                        let count = (self.damages + 1).to_string();
-                        left::write(&dir.join(DAMAGES), count.as_bytes()).map_err(failed)?;
-                        self.damages += 1;
-                        set_aside(&file).map_err(failed)?;
-                        // What is found now is noted all the same, in a note of its own.
-                        damaged = true;
-                        vec![]
-                    }
+        self.kept.retain_mut(|old| {
+            let id = ident(&old.finding);
+            if shown.contains(&id) {
+                if let Some(hash) = now.get(&*old.finding.file) {
+                    old.hashes.remove(*hash);
                 }
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => vec![],
-            Err(e) => return Err(failed(e)),
-        };
-        let out = change(self);
-        if damaged {
-            // This was no review of what was lost: one is still needed.
-            self.clearing = false;
-        }
-        if !self.kept.iter().all(Old::fits) {
-            return Err(
-                "what the review found cannot be noted on this computer: review again".into(),
-            );
-        }
-        let text = left::noted(&self.kept).map_err(failed)?;
-        left::write(&file, &text).map_err(failed)?;
-        if std::mem::take(&mut self.clearing) {
-            fs::remove_file(dir.join(NEEDED))
-                .or_else(gone)
-                .map_err(failed)?;
-        }
-        if damaged {
-            return Err(DAMAGED.into());
-        }
-        Ok(out)
+            if old.fixed && fixed.contains(&id) {
+                old.told = true;
+            }
+            !old.hashes.is_empty()
+        });
     }
 
-    fn mix(&mut self, mut review: Review, flows: &[Flow]) -> Review {
+    /// Takes in a new review, and gives it with what is left of those before; none when it came too
+    /// late, for the editor is being closed. What must be fixed in
+    /// a file stays with the contents it was found in, whatever a later answer says; and only a
+    /// review can tell that a changed file no longer has it.
+    pub(super) fn with(&mut self, mut review: Review, flows: &[Flow]) -> Option<Review> {
+        if self.closing {
+            return None;
+        }
+        // What it says twice is one thing to fix, or one of the two would seem to be fixed later.
+        let mut said = BTreeSet::new();
+        review
+            .findings
+            .retain(|f| f.finding.severity != Severity::MustFix || said.insert(ident(&f.finding)));
         let files = review.files.iter();
         let now: BTreeMap<String, String> =
             files.map(|f| (f.path.clone(), f.sha256.clone())).collect();
@@ -617,46 +533,11 @@ impl Past {
                 }
                 continue;
             }
-            review.findings.push(earlier(&old.finding, Some(flows)));
+            review.findings.push(earlier(&old.finding, flows));
         }
-        self.kept.extend(new.into_iter().map(|finding| Old {
-            hashes: [now[&finding.file].clone()].into(),
-            fixed: false,
-            told: false,
-            finding,
-        }));
-        ided(review)
-    }
-}
-
-const DAMAGED: &str = "what earlier reviews found is damaged on this computer, or from another \
-                       version of the app, and was set aside: review again";
-
-/// That a note was damaged and no review has been done since, beside the note.
-const NEEDED: &str = "findings.review-needed";
-
-const LOST: &str = "What earlier reviews found was damaged on this computer, so it needs a review";
-
-/// How many times the note was damaged so far, beside it.
-const DAMAGES: &str = "findings.damages";
-
-fn damages(dir: &Path) -> io::Result<u64> {
-    match fs::read_to_string(dir.join(DAMAGES)) {
-        Ok(text) => text
-            .trim()
-            .parse()
-            .map_err(|_| io::Error::other("the count of damaged notes cannot be read")),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(0),
-        Err(e) => Err(e),
-    }
-}
-
-/// A file that is not there is as good as removed.
-fn gone(e: io::Error) -> io::Result<()> {
-    if e.kind() == io::ErrorKind::NotFound {
-        Ok(())
-    } else {
-        Err(e)
+        let new = new.into_iter().map(|f| (now[&f.file].clone(), f));
+        self.kept.extend(new.map(|(hash, f)| Old::new(f, &hash)));
+        Some(ided(review))
     }
 }
 
@@ -677,13 +558,11 @@ fn ided(mut review: Review) -> Review {
 }
 
 /// One that a review before found, at its place in the file now when it is still there.
-fn earlier(finding: &Finding, flows: Option<&[Flow]>) -> Found {
+fn earlier(finding: &Finding, flows: &[Flow]) -> Found {
     let mut shown = finding.clone();
-    if let Some(flows) = flows {
-        let flow = flows.iter().find(|x| x.chosen.file == finding.file);
-        let there = |p: &String| flow.is_some_and(|x| is_there(&x.chosen.text, p));
-        shown.pointer = shown.pointer.filter(there);
-    }
+    let flow = flows.iter().find(|x| x.chosen.file == finding.file);
+    let there = |p: &String| flow.is_some_and(|x| is_there(&x.chosen.text, p));
+    shown.pointer = shown.pointer.filter(there);
     Found {
         finding: shown,
         earlier: true,
@@ -691,28 +570,16 @@ fn earlier(finding: &Finding, flows: Option<&[Flow]>) -> Found {
     }
 }
 
-/// Moves a note that cannot be read out of the way, where a person can still look at it: under a
-/// name of its own, so that no earlier one is written over. Under the lock of the notes.
-fn set_aside(file: &Path) -> io::Result<PathBuf> {
-    for n in 1.. {
-        let aside = file.with_extension(format!("damaged-{n}"));
-        if !aside.try_exists()? {
-            fs::rename(file, &aside)?;
-            return Ok(aside);
-        }
-    }
-    unreachable!()
-}
-
-/// What a review is asked with: the same question is not asked twice.
+/// What a review is asked with, but for its end, which is new each time: the same question is not
+/// asked twice.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Asked {
     agent: &'static str,
     about: String,
 }
 
-/// Has the flows reviewed, by the agent that was chosen or the first that is ready. `last` is the
-/// review before, and what it was asked. Only a cancel ends it without one to show.
+/// Has the flows reviewed by `wanted`, the agent that the person was shown, and by no other. `last`
+/// is the review before, and what it was asked. Only a cancel ends it without one to show.
 pub(super) fn review(
     shell: &Shell,
     finder: &super::tools::Finder,
@@ -720,11 +587,10 @@ pub(super) fn review(
     flows: &[Flow],
     (before, reference): (&[Option<&str>], &[(String, String)]),
     last: &mut Option<(Asked, Review)>,
-    anew: bool,
-) -> Result<(Review, bool), End> {
+) -> Result<Review, End> {
     let mut now = None;
-    let mut asked_now = false;
     let made = (|| -> Result<Review, End> {
+        let wanted = wanted.ok_or("no agent was chosen to review it")?;
         let reviewer = Reviewer::find(shell, finder, wanted)?;
         let personal = reviewer.personal;
         let about = about(flows, before, reference)
@@ -733,20 +599,19 @@ pub(super) fn review(
             agent: reviewer.id(),
             about,
         });
-        if let Some((_, review)) = last.as_ref().filter(|(a, _)| !anew && a == asked) {
-            return Ok(Review {
-                personal,
-                ..review.clone()
-            });
+        // One that was made with other instructions of the person's is another review.
+        let same = |(a, r): &&(Asked, Review)| a == asked && r.personal == personal;
+        if let Some((_, review)) = last.as_ref().filter(same) {
+            return Ok(review.clone());
         }
+        let end = token();
         let question = Question {
             instructions: INSTRUCTIONS,
-            about: &asked.about,
+            about: &ended(&asked.about, &end),
             schema: &schema(),
         };
-        asked_now = true;
         let heard = reviewer.ask(shell, &question)?;
-        let findings = read(&heard.answer, flows)
+        let findings = read(&heard.answer, flows, &end)
             .map_err(|why| format!("the review of {} cannot be used: {why}", reviewer.name))?;
         Ok(Review {
             agent: Some(reviewer.id().into()),
@@ -765,8 +630,6 @@ pub(super) fn review(
                 })
                 .collect(),
             fixed: vec![],
-            history: None,
-            damages: 0,
         })
     })();
     if shell.stop.asked() {
@@ -775,16 +638,15 @@ pub(super) fn review(
     match made {
         Ok(review) => {
             *last = now.map(|asked| (asked, review.clone()));
-            Ok((review, asked_now))
+            Ok(review)
         }
         Err(End::Cancelled) => Err(End::Cancelled),
-        Err(End::Failed(f)) => Ok((
-            Review {
-                details: f.log,
-                ..Review::none(plain(&f.message), flows)
-            },
-            false,
-        )),
+        Err(End::Failed(f)) => Ok(Review {
+            // The next one is asked of the same, unless the person takes another.
+            agent: now.map(|asked| asked.agent).or(wanted).map(Into::into),
+            details: f.log,
+            ..Review::none(plain(&f.message), flows)
+        }),
     }
 }
 
@@ -846,44 +708,87 @@ mod tests {
         all
     }
 
+    fn with(past: &mut Past, contents: &str, findings: Vec<Found>) -> Review {
+        past.with(reviewed(contents, findings), &[]).unwrap()
+    }
+
     #[test]
     fn what_must_be_fixed_in_some_contents_stays_when_other_contents_are_sent() {
         let mut past = Past::default();
-        past.with(
-            reviewed("a", vec![must("/title", "It says nothing.")]),
-            &[],
-            true,
-        );
+        with(&mut past, "a", vec![must("/title", "It says nothing.")]);
         // Other contents, with the same at the same place: those are sent, after a reason.
-        let b = past.with(
-            reviewed("b", vec![must("/title", "It says nothing.")]),
-            &[],
-            true,
-        );
-        past.forget(&b).unwrap();
+        let b = with(&mut past, "b", vec![must("/title", "It says nothing.")]);
+        past.forget(&b);
+        // The answer was for those contents: with the first ones it is still open, and is told of
+        // before the editor is closed, without another review.
+        assert_eq!(past.open().len(), 1);
+        assert_eq!(past.close(&[]).unwrap_err(), past.open());
         // The first contents still have it, whatever the agent says of them now.
-        let a = past.with(reviewed("a", vec![]), &[], true);
+        let a = with(&mut past, "a", vec![]);
         assert_eq!(said(&a), ["It says nothing."], "{a:?}");
+        assert_eq!(past.open().len(), 1);
+        // Once those are answered too, nothing is left of it.
+        past.forget(&a);
+        assert_eq!(past.open(), []);
+        past.close(&[]).unwrap();
     }
 
     #[test]
     fn what_must_be_fixed_is_known_by_its_words_too() {
         let mut past = Past::default();
-        past.with(
-            reviewed("a", vec![must("/title", "It says nothing.")]),
-            &[],
-            true,
-        );
+        with(&mut past, "a", vec![must("/title", "It says nothing.")]);
         // The same contents, and other words at the same place: both are to be answered.
-        let again = past.with(
-            reviewed("a", vec![must("/title", "It is empty.")]),
-            &[],
-            true,
-        );
+        let again = with(&mut past, "a", vec![must("/title", "It is empty.")]);
         assert_eq!(
             said(&again),
             ["It is empty.", "It says nothing."],
             "{again:?}"
         );
+    }
+
+    #[test]
+    fn what_a_review_says_twice_is_one_thing_to_fix() {
+        let mut past = Past::default();
+        let title = || must("/title", "It says nothing.");
+        let a = with(&mut past, "a", vec![title(), title()]);
+        assert_eq!((said(&a), past.open().len()), (vec!["It says nothing."], 1));
+        // It is still there in other contents, and nothing of it is called fixed.
+        let b = with(&mut past, "b", vec![title()]);
+        assert_eq!((said(&b), past.open().len()), (vec!["It says nothing."], 1));
+        assert_eq!(b.fixed, []);
+        // The same words at another place are another thing, and a note is none.
+        let mut note = title();
+        note.finding.severity = Severity::Note;
+        let c = with(
+            &mut past,
+            "c",
+            vec![
+                title(),
+                must("/steps/0", "It says nothing."),
+                note.clone(),
+                note,
+            ],
+        );
+        assert_eq!((c.findings.len(), past.open().len()), (4, 2));
+    }
+
+    #[test]
+    fn nothing_is_taken_in_once_the_editor_is_being_closed() {
+        let mut past = Past::default();
+        let title = || vec![must("/title", "It says nothing.")];
+        with(&mut past, "a", title());
+        // It was not told yet, so nothing is decided and the next review counts.
+        let told = past.close(&[]).unwrap_err();
+        assert_eq!(told, past.open());
+        with(&mut past, "a", vec![must("/steps/0", "It does nothing.")]);
+        assert_eq!(past.close(&told).unwrap_err().len(), 2);
+        past.close(&past.open()).unwrap();
+        // From here on nobody would be told.
+        let late = || reviewed("a", vec![must("/steps/1", "It never ends.")]);
+        assert_eq!(past.with(late(), &[]), None);
+        assert_eq!(past.open().len(), 2);
+        past.stay();
+        assert!(past.with(late(), &[]).is_some());
+        assert_eq!(past.open().len(), 3);
     }
 }

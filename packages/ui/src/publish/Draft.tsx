@@ -1,15 +1,14 @@
 /** What to publish, the words for it, and who reviews it. */
 import { useEffect, useRef, useState } from "react";
 import { failure, type Host } from "../host.ts";
-import { useTyping } from "../typing.ts";
 import { type Choice, readChoices, requestOf, UNSAVED, useChoices } from "./candidates.ts";
-import type { PublishInfo, ReviewAgent } from "./host.ts";
+import type { PublishInfo, PublishNote, ReviewAgent } from "./host.ts";
 import { LeftBehind, type WithCallers } from "./LeftBehind.tsx";
-import { Published } from "./Merging.tsx";
-import { Details, Others } from "./parts.tsx";
+import { Published } from "./Published.tsx";
+import { Details, Others, useBrowser } from "./parts.tsx";
 import type { PublishedVersion } from "./progress.ts";
 import { summaryOf } from "./rules.ts";
-import { type PublishSession, useProgress } from "./session.ts";
+import { isIn, type PublishSession, useProgress } from "./session.ts";
 
 const keyOf = (c: Choice) => c.file;
 
@@ -42,6 +41,26 @@ export interface OpenFlow {
   isSaved(text: string): boolean;
 }
 
+/** What the person wrote and chose for a publish. The dialog has it while a note is in the way. */
+export interface Typed {
+  /** The words as they were changed here: those of the open flow, and of each other by its file. */
+  notes: Readonly<Record<string, string>>;
+  line: string | null;
+  also: ReadonlySet<string>;
+  /** The agent that was picked here. */
+  picked: string | null;
+  /** The note is the flow's changelog, once that is decided. */
+  bound: boolean | null;
+}
+
+export const UNTYPED: Typed = {
+  notes: {},
+  line: null,
+  also: new Set(),
+  picked: null,
+  bound: null,
+};
+
 /** What to publish, and the words for it. */
 export function Draft(props: {
   host: Host;
@@ -49,6 +68,10 @@ export function Draft(props: {
   from: WithCallers;
   open: PublishedVersion;
   agents: readonly ReviewAgent[] | null;
+  /** The notes of publishes that were started here and did not end well. */
+  notes: readonly PublishNote[];
+  typed: Typed;
+  onTyped: (change: (was: Typed) => Typed) => void;
   changelog?: Changelog;
   own?: OpenFlow;
   /** A check is being started here, or is not any more. */
@@ -56,6 +79,9 @@ export function Draft(props: {
   onClose: () => void;
 }) {
   const { host, session, from, open, changelog, own } = props;
+  const { notes, line, also, picked, bound: kept } = props.typed;
+  const type = (change: Partial<Typed>) => props.onTyped((was) => ({ ...was, ...change }));
+  const [show, notShown] = useBrowser(host.publisher);
   const read = useChoices(from, open.id, open.version);
   /** As they were read again when the check was asked for. */
   /** As they were read again when the check was asked for: for that list and that flow only. */
@@ -73,7 +99,6 @@ export function Draft(props: {
   // The note is the flow's changelog when the note was read from just that field of just that
   // flow or playbook; it is decided once, so that it does not come and go while both are written.
   const first = choices?.[0];
-  const [kept, setBound] = useState<boolean | null>(null);
   // Decided as the box is first shown, so that nothing typed into it goes elsewhere.
   const bound =
     kept ??
@@ -82,8 +107,9 @@ export function Draft(props: {
       first.file === open.file &&
       first.noteFrom !== undefined &&
       first.noteFrom === changelog.part);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it is decided once
   useEffect(() => {
-    if (kept === null && first) setBound(bound);
+    if (kept === null && first) type({ bound });
   }, [kept, first, bound]);
   const [saving, setSaving] = useState(false);
   /**
@@ -96,15 +122,6 @@ export function Draft(props: {
   const there = useProgress(host.publisher, [open], false);
   const [info, setInfo] = useState<PublishInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [also, setAlso] = useState<ReadonlySet<string>>(new Set());
-  /** The words as they were changed here. */
-  const [notes, setNotes] = useState<Record<string, string>>({});
-  const [line, setLine] = useState<string | null>(null);
-  // Notes not in a flow's changelog, and the line said of the publish, live only here.
-  useTyping(
-    line !== null || Object.values(notes).some((n) => n.trim() !== ""),
-    "The publish's notes",
-  );
   useEffect(() => {
     let live = true;
     host.publisher.info().then(
@@ -115,8 +132,6 @@ export function Draft(props: {
       live = false;
     };
   }, [host]);
-  /** The agent that was picked here. */
-  const [picked, setPicked] = useState<string | null>(null);
   const before = props.agents?.find((a) => a.chosen);
   const agent =
     props.agents?.find((a) => a.id === picked) ??
@@ -133,22 +148,41 @@ export function Draft(props: {
     own && c.file === open.file ? c.problems.filter((p) => p !== UNSAVED) : c.problems;
   const holdOf = (folder: string) => info?.holds.find((h) => h.folder === folder)?.why;
   const held = holdOf(open.folder);
+  /** Why another draft cannot go along. */
+  const whyNot = (c: Choice) => {
+    const why = holdOf(c.folder);
+    if (why) return `On hold. ${why}`;
+    const note = props.notes.find((n) => isIn(n, c));
+    if (note?.busy === "in-use") return "The notes are in use right now. Try again.";
+    return note
+      ? "A publish with it was started before. Look at its note first, and forget that."
+      : undefined;
+  };
+  /** The save may give the open flow another file: its words are still its own. */
+  const wordsOf = (c: Choice) => (c === main ? "" : keyOf(c));
   const noteOf = (c: Choice) =>
-    isBound(c) && changelog ? changelog.value : (notes[keyOf(c)] ?? c.note);
-  const chosen = main ? [main, ...others.filter((c) => also.has(keyOf(c)))] : [];
+    isBound(c) && changelog ? changelog.value : (notes[wordsOf(c)] ?? c.note);
+  const chosen = main ? [main, ...others.filter((c) => also.has(keyOf(c)) && !whyNot(c))] : [];
   const summary = line ?? summaryOf(main ? noteOf(main) : "");
   const ready =
     !!info &&
+    // Who gets the files is seen first.
+    !!props.agents &&
     !held &&
     !pull &&
     !saving &&
+    !props.notes.some((n) => n.broken) &&
     chosen.length > 0 &&
     summary.trim() !== "" &&
     chosen.every((c) => problemsOf(c).length === 0 && noteOf(c).trim() !== "");
-  /** Pull requests with what goes along. One with the main flow keeps it from starting. */
-  const same = (there.progress?.others ?? []).filter(
-    (p) => p.number !== pull?.number && chosen.some((c) => p.files.includes(c.file)),
-  );
+  /**
+   * Pull requests with what goes along, or that nobody can tell of. One with the main flow keeps it
+   * from starting.
+   */
+  const same = (there.progress?.others ?? [])
+    .filter((p) => p.number !== pull?.number)
+    .map((p) => ({ ...p, sure: chosen.some((c) => p.files.includes(c.file)) }))
+    .filter((p) => p.sure || !p.whole);
   /**
    * Saves the open flow first, when it has changes, and reads all again: what is checked is what
    * is saved, and nothing else.
@@ -213,8 +247,8 @@ export function Draft(props: {
     // What was written for the open flow is for the version it was saved as.
     const sent = now.map((c, i) => ({ ...c, note: noteOf(i === 0 && main ? main : c).trim() }));
     const request = requestOf(host, from.source, summary.trim(), sent).then((r) =>
-      // Another one than the host would take.
-      agent && agent.id !== before?.id && (picked || before) ? { ...r, agent: agent.id } : r,
+      // The one that is shown, also when it is the one remembered: another window may change that.
+      agent ? { ...r, agent: agent.id } : r,
     );
     const versions = sent.map(({ folder, id, version, file, title, note, changes, text }) => ({
       ...{ folder, id, version, file, note, changes, text },
@@ -232,7 +266,7 @@ export function Draft(props: {
         onChange={(e) =>
           isBound(c) && changelog
             ? changelog.set(e.target.value)
-            : setNotes({ ...notes, [keyOf(c)]: e.target.value })
+            : type({ notes: { ...notes, [wordsOf(c)]: e.target.value } })
         }
         data-testid={`publish-note-${c.id}`}
       />
@@ -253,20 +287,30 @@ export function Draft(props: {
       ) : (
         <p className="muted">
           It is checked and reviewed here first, which may take some minutes. Nothing is sent before
-          you have seen the result and said yes. Then it is published by itself.
+          you have seen the result and said yes. Then the app opens a pull request, and people merge
+          it on GitHub.
         </p>
       )}
       {pull ? (
         <div className="banner-note" role="status" data-testid="has-pull">
-          {pull.state === "merged" ? "It is published already." : "It is on its way already."}{" "}
-          <button type="button" className="link" onClick={() => setLook(true)}>
-            See where it is
-          </button>
+          {pull.state === "merged"
+            ? "This version is published on GitHub already, maybe not just as it is here."
+            : "It has a pull request already."}{" "}
           {pull.state === "merged" ? (
-            <Details>
-              The flows checkout on this computer does not have it yet: fetch main there to see it.
-            </Details>
-          ) : null}
+            <>
+              <button type="button" className="link" onClick={() => setLook(true)}>
+                See where it is
+              </button>
+              <Details>
+                The flows checkout on this computer does not have it yet: fetch main there to see
+                it.
+              </Details>
+            </>
+          ) : (
+            <button type="button" className="link" onClick={() => show("pull", pull.number)}>
+              See pull request #{pull.number}
+            </button>
+          )}
         </div>
       ) : null}
       {error ? (
@@ -290,7 +334,7 @@ export function Draft(props: {
             <input
               value={summary}
               maxLength={200}
-              onChange={(e) => setLine(e.target.value)}
+              onChange={(e) => type({ line: e.target.value })}
               data-testid="publish-summary"
             />
           </label>
@@ -302,8 +346,8 @@ export function Draft(props: {
         <fieldset className="publish-others">
           <legend>Other drafts, to go out together with it</legend>
           {others.map((c) => {
-            const why = holdOf(c.folder);
-            const on = also.has(keyOf(c));
+            const why = whyNot(c);
+            const on = also.has(keyOf(c)) && !why;
             return (
               <div key={keyOf(c)} className="publish-other">
                 <label className="check">
@@ -314,7 +358,7 @@ export function Draft(props: {
                     onChange={() => {
                       const next = new Set(also);
                       if (!next.delete(keyOf(c))) next.add(keyOf(c));
-                      setAlso(next);
+                      type({ also: next });
                     }}
                     data-testid={`publish-also-${c.id}`}
                   />
@@ -322,7 +366,7 @@ export function Draft(props: {
                     {c.folder}/{c.id}@{c.version}
                   </span>
                 </label>
-                {why ? <div className="muted small">On hold. {why}</div> : null}
+                {why ? <div className="muted small">{why}</div> : null}
                 {on ? (
                   <>
                     <Problems of={c} problems={problemsOf(c)} />
@@ -338,18 +382,16 @@ export function Draft(props: {
         host={host}
         from={from}
         chosen={chosen}
-        onMade={(file) => setAlso((was) => new Set(was).add(file))}
+        onMade={(file) => props.onTyped((was) => ({ ...was, also: new Set(was.also).add(file) }))}
       />
       <AgentPick
         agents={props.agents}
         agent={agent}
         gone={before && before.why !== null ? before : null}
-        onPick={setPicked}
+        onPick={(picked) => type({ picked })}
       />
-      <Others
-        of={same.map(({ number, title }) => ({ number, title, sure: true }))}
-        onPull={(number) => void host.publisher.open("pull", number).catch(() => {})}
-      />
+      <Others of={same} onPull={(number) => show("pull", number)} />
+      {notShown}
       <div className="dialog-actions">
         <button
           type="button"
@@ -402,8 +444,14 @@ function AgentPick(props: {
   if (!agent) {
     return (
       <div className="banner-note warn" role="note" data-testid="no-agent">
-        <strong>There is nobody to review it.</strong> A coding agent on this computer does that,
-        and none is ready:
+        {agents.length ? (
+          <>
+            <strong>There is nobody to review it.</strong> A coding agent on this computer does
+            that, and none is ready:
+          </>
+        ) : (
+          <strong>Which coding agent could review it can't be found out now.</strong>
+        )}
         <ul>
           {agents.map((a) => (
             <li key={a.id}>
@@ -411,7 +459,7 @@ function AgentPick(props: {
             </li>
           ))}
         </ul>
-        You can still go on, and say why it goes out without a review.
+        You can still have it checked, but nothing is sent without a review.
       </div>
     );
   }

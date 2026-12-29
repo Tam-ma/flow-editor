@@ -6,14 +6,14 @@ import type { PublishReview, ReviewAnswers, ReviewFinding } from "./host.ts";
 import type { FoundIn } from "./session.ts";
 
 /**
- * The answers to a review, from what was written for its findings, by their places, and for there
- * being no review; null while something is still to be said. The host asks for the same.
+ * The answers to a review, from what was written for its findings, by their places; null while
+ * something is still to be said, and without a review. The host asks for the same.
  */
 export function answersOf(
   review: PublishReview,
   reasons: ReadonlyMap<number, string>,
-  without: string,
 ): ReviewAnswers | null {
+  if (review.why !== null) return null;
   const kept: ReviewAnswers["kept"] = [];
   for (const [finding, { severity }] of review.findings.entries()) {
     if (severity !== "must_fix") continue;
@@ -21,8 +21,25 @@ export function answersOf(
     if (!reason) return null;
     kept.push({ finding, reason });
   }
-  const skipped = review.why === null ? null : without.trim();
-  return skipped === "" ? null : { kept, skipped };
+  return { kept };
+}
+
+/**
+ * The text of the pull request with the reasons as they are written now, in the order of the
+ * findings: the block at its end has an empty one for each. The host puts each on one line, and
+ * leaves out what may be a sign-in in a web address, and the paths of the home and the temporary
+ * folder.
+ */
+export function withReasons(body: string, reasons: readonly string[]): string {
+  const at = body.lastIndexOf("<!-- tamma-flow-review -->");
+  if (at < 0) return body;
+  const sign = (c: string) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
+  let i = 0;
+  const filled = body.slice(at).replace(/"reason": ""/g, () => {
+    const reason = JSON.stringify((reasons[i++] ?? "").trim());
+    return `"reason": ${reason.replace(/[`<>&@#]/g, sign)}`;
+  });
+  return body.slice(0, at) + filled;
 }
 
 /** Where in a file something is. */

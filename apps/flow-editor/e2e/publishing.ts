@@ -58,7 +58,6 @@ const pull = (more: object) => ({
     {
       number: 7,
       url: "https://example.invalid/pull/7",
-      commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
       files: { nodes: [{ path: "lite/sample-pack/1.1.1.json" }] },
       ...more,
     },
@@ -66,15 +65,6 @@ const pull = (more: object) => ({
 });
 const merged = pull({ state: "MERGED", mergeCommit: { oid: "c".repeat(40) } });
 const ran = { id: 2, run_attempt: 1, status: "completed" };
-
-/** It waits for a review. */
-export const waiting = {
-  answer: {
-    pullRequests: pull({ state: "OPEN", mergeStateStatus: "BLOCKED" }),
-    lite_staging: deploys("staging", "1.1.0"),
-    lite_production: deploys("production", "1.1.0"),
-  },
-};
 
 /** A pull request that is merged, in use in staging, and on its way to production. */
 export const deploying = {

@@ -40,15 +40,12 @@ export interface PullStatus {
   url: string;
   title: string;
   state: "open" | "draft" | "merged" | "closed";
-  /** `null` when there are none yet. */
-  checks: "running" | "passed" | "failed" | null;
-  review: "approved" | "changes" | "needed" | null;
-  /** What else keeps it from being merged. */
-  blocked: string | null;
   /** The commit of `main` it became. */
   commit: string | null;
   mergedAt: string | null;
   files: string[];
+  /** Those are all its files, as far as GitHub's answer says so. */
+  whole: boolean;
 }
 
 /** Where a version is in one channel of its product. */
@@ -119,7 +116,7 @@ export interface PublishProgress {
   versions: VersionProgress[];
   /** The open pull requests, with their files. */
   others: PullStatus[];
-  /** Nothing more will change by itself. */
+  /** No deploy of what is on `main` is on its way: a pull request is not waited for. */
   settled: boolean;
 }
 
@@ -149,41 +146,19 @@ function readPull(node: unknown): PullStatus | null {
   const number = p?.number;
   if (!p || typeof number !== "number") return null;
   const state = str(p.state);
-  const commit = obj(list(obj(p.commits)?.nodes)[0])?.commit;
-  const checks = str(obj(obj(commit)?.statusCheckRollup)?.state);
-  const review = str(p.reviewDecision);
-  const merge = str(p.mergeStateStatus);
+  const paths = obj(p.files)?.nodes;
+  const files = list(paths).map((f) => str(obj(f)?.path));
+  const last = obj(obj(p.files)?.pageInfo)?.hasNextPage === false;
   return {
     number,
     url: str(p.url) ?? "",
     title: str(p.title) ?? "",
     state:
       state === "MERGED" ? "merged" : state === "CLOSED" ? "closed" : p.isDraft ? "draft" : "open",
-    checks:
-      checks === undefined
-        ? null
-        : checks === "SUCCESS"
-          ? "passed"
-          : checks === "FAILURE" || checks === "ERROR"
-            ? "failed"
-            : "running",
-    review:
-      review === "APPROVED"
-        ? "approved"
-        : review === "CHANGES_REQUESTED"
-          ? "changes"
-          : review === "REVIEW_REQUIRED"
-            ? "needed"
-            : null,
-    blocked:
-      merge === "DIRTY"
-        ? "it conflicts with main"
-        : merge === "BEHIND"
-          ? "main has moved: update the branch"
-          : null,
     commit: str(obj(p.mergeCommit)?.oid) ?? null,
     mergedAt: str(p.mergedAt) ?? null,
-    files: nodes(p.files).flatMap((f) => str(obj(f)?.path) ?? []),
+    files: files.flatMap((f) => f ?? []),
+    whole: Array.isArray(paths) && last && !files.includes(undefined),
   };
 }
 
@@ -385,7 +360,11 @@ function whereOf(
     }
   }
   const how = run.conclusion ?? "unknown";
-  return { at: "unknown", why: `its deploy ended as ${how}, and has no report of this`, ...link };
+  return {
+    at: "unknown",
+    why: `its deploy ended as ${how}, and no report of this could be read`,
+    ...link,
+  };
 }
 
 /** The commit that each version came to `main` with; the first names the pull request. */
@@ -444,11 +423,11 @@ export function readProgress(
     return { ...v, product, channels, use: useOf(answer, product), merged };
   });
   const waiting = out.some((v) => v.channels.some((c) => c.where.at === "deploying"));
-  const { pull = null, commit = null } = origins[0] ?? {};
+  const { pull = null } = origins[0] ?? {};
   return {
     pull,
     versions: out,
     others: openOnes(answer),
-    settled: commit === null ? !pull || pull.state === "closed" : !waiting,
+    settled: !waiting,
   };
 }

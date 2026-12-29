@@ -15,10 +15,7 @@ const pull = (more: object = {}) => ({
   title: "lite/sample-pack@1.1.1: folds",
   state: "OPEN",
   isDraft: false,
-  mergeStateStatus: "BLOCKED",
-  reviewDecision: null,
   mergeCommit: null,
-  commits: { nodes: [{ commit: { statusCheckRollup: { state: "PENDING" } } }] },
   files: files(FILE),
   ...more,
 });
@@ -83,21 +80,9 @@ const staging = (a: unknown, d: DeployAnswer | null = null, later?: DeployAnswer
 describe("the pull request", () => {
   it("says how far it is", () => {
     const read = (more: object) => readProgress([VERSION], answer(pull(more), []), none).pull;
-    expect(read({})).toMatchObject({ number: 7, state: "open", checks: "running", review: null });
+    expect(read({})).toMatchObject({ number: 7, state: "open" });
     expect(read({ isDraft: true })?.state).toBe("draft");
     expect(read({ state: "CLOSED" })?.state).toBe("closed");
-    const rollup = (state: string) => ({
-      commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] },
-    });
-    expect(read(rollup("SUCCESS"))?.checks).toBe("passed");
-    expect(read(rollup("FAILURE"))?.checks).toBe("failed");
-    expect(read({ commits: { nodes: [{ commit: { statusCheckRollup: null } }] } })?.checks).toBe(
-      null,
-    );
-    expect(read({ reviewDecision: "APPROVED" })?.review).toBe("approved");
-    expect(read({ reviewDecision: "CHANGES_REQUESTED" })?.review).toBe("changes");
-    expect(read({ mergeStateStatus: "DIRTY" })?.blocked).toContain("conflicts");
-    expect(read({ mergeStateStatus: "BEHIND" })?.blocked).toContain("main has moved");
     expect(readProgress([VERSION], answer(null, []), none).pull).toBe(null);
   });
 
@@ -109,6 +94,22 @@ describe("the pull request", () => {
     expect(
       read({ ...answer(null, []), ...open(pull({ files: files("x") }), other) }),
     ).toMatchObject({ pull: { number: 8 }, others: [{ number: 7 }, { number: 8 }] });
+    // Whether those are all its files is known only when GitHub says each, and that no more follow.
+    const last = { hasNextPage: false };
+    const one = { path: FILE };
+    for (const [all, whole] of [
+      [{ nodes: [one], pageInfo: last }, true],
+      [{ nodes: [], pageInfo: last }, true],
+      [{ nodes: [one], pageInfo: { hasNextPage: true } }, false],
+      [{ nodes: [one] }, false],
+      [{ nodes: [one, null], pageInfo: last }, false],
+      [{ nodes: [one, {}], pageInfo: last }, false],
+      [{ nodes: null, pageInfo: last }, false],
+      [null, false],
+    ] as const) {
+      const { others } = read({ ...answer(null, []), ...open(pull({ files: all })) });
+      expect(others).toMatchObject([{ number: 7, whole }]);
+    }
     // Its branch may hold something else.
     expect(read(answer(pull({ files: files("lite/other-pack/1.0.0.json") }), [])).pull).toBe(null);
     // What put the file on main counts for more than a branch of the name.
@@ -145,7 +146,8 @@ describe("where a version is", () => {
     expect(staging(answer(pull(), [old]))).toMatchObject({
       active: "1.1.0",
       where: { at: "not-there", why: "it is not merged yet" },
-      settled: false,
+      // A pull request is not followed: only a deploy of what is on main is looked at by itself.
+      settled: true,
     });
     expect(staging(answer(pull({ state: "CLOSED" }), [old])).settled).toBe(true);
     // Without its pull request nobody can say.

@@ -16,6 +16,8 @@ export interface Question {
   id: number;
   title: string;
   body: string;
+  /** What it is about, one below the other. */
+  list?: string[];
   /** Left to right; Escape takes none of them. */
   choices: Choice[];
   answer: (value: string | null) => void;
@@ -27,7 +29,7 @@ export function QuestionDialog(props: { question: Question }) {
   return (
     <div className="dialog-backdrop">
       <div
-        className="dialog"
+        className="dialog question"
         role="dialog"
         aria-modal="true"
         aria-labelledby="q-title"
@@ -40,7 +42,18 @@ export function QuestionDialog(props: { question: Question }) {
         }}
       >
         <h2 id="q-title">{q.title}</h2>
-        <p id="q-body">{q.body}</p>
+        {/* A long list scrolls with the keyboard too. */}
+        <div id="q-body" tabIndex={q.list ? 0 : undefined}>
+          <p>{q.body}</p>
+          {q.list ? (
+            <ul>
+              {q.list.map((line, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: two may read the same, and none moves
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
         <div className="dialog-actions">
           {q.choices.map((c) => (
             <button

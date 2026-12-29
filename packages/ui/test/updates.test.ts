@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { HostError } from "../src/host.ts";
 import { MemoryRelease } from "../src/updates/memoryRelease.ts";
 import {
   type Clock,
   EVERY_MS,
   noted,
+  POINTS_MS,
   plain,
   RETRY_MS,
   Updates,
@@ -137,6 +139,177 @@ describe("looking for a newer version", () => {
     expect(noted(updates.get())).toBe(true);
     await updates.restart();
     expect(host.restarted).toEqual(["0.3.0"]);
+  });
+
+  it("asks once before what must still be fixed is forgotten, and again when that is more", async () => {
+    const { host, clock, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const point = (message: string) => ({
+      file: "local/sample.one/1.0.1.json",
+      place: null,
+      message,
+    });
+    let open = [point("It is short.")];
+    const asked: string[][] = [];
+    let goes = true;
+    updates.page({
+      work: () => ({ unsaved: [], running: null }),
+      freeze: () => () => {},
+      open: async () => open,
+      leave: async (points) => {
+        asked.push(points?.map((p) => p.message) ?? ["unread"]);
+        return goes;
+      },
+    });
+    // A publish is under way in the host: it waits, and tries again without a word.
+    const reserve = host.reserve;
+    host.reserve = async () => {
+      throw new HostError("busy", "a publish is under way");
+    };
+    await updates.restart();
+    expect(state().kind).toBe("waiting");
+    await clock.pass(RETRY_MS);
+    expect(asked).toEqual([["It is short."]]);
+    // Called off and asked for again, it is said again.
+    updates.cancelRestart();
+    await updates.restart();
+    expect(asked.splice(1)).toEqual([["It is short."]]);
+    // That publish found something more: the person goes back.
+    open = [...open, point("It is odd.")];
+    goes = false;
+    await clock.pass(RETRY_MS);
+    expect(asked[1]).toEqual(["It is short.", "It is odd."]);
+    expect(state()).toEqual({ kind: "ready", release: NEW });
+    // Asked for anew, it is said anew.
+    host.reserve = reserve;
+    goes = true;
+    await updates.restart();
+    expect(asked.length).toBe(3);
+    expect(host.restarted).toEqual(["0.2.0"]);
+  });
+
+  it("says what a review found while the person was asked, or while the host was", async () => {
+    const { host, updates } = setup({ latest: NEW });
+    await updates.check();
+    const point = (place: string) => ({ file: "a.json", place, message: "It is short." });
+    let open = [point("/title")];
+    const asked: string[][] = [];
+    updates.page({
+      work: () => ({ unsaved: [], running: null }),
+      freeze: () => () => {},
+      open: async () => open,
+      leave: async (points) => {
+        asked.push(points?.map((p) => p.place ?? "") ?? ["unread"]);
+        // The same words at another place are another point.
+        if (asked.length === 1) open = [...open, point("/steps/0")];
+        return true;
+      },
+    });
+    const reserve = host.reserve.bind(host);
+    let holds = 0;
+    host.reserve = async () => {
+      const token = await reserve();
+      // The review ended right before the hold.
+      if (++holds === 2) open = [...open, point("/steps/1")];
+      return token;
+    };
+    await updates.restart();
+    const [a, b, c] = ["/title", "/steps/0", "/steps/1"];
+    expect(asked).toEqual([[a], [a, b], [a, b, c]]);
+    expect([host.restarted, holds]).toEqual([["0.2.0"], 3]);
+  });
+
+  it("does not hang or fail when what must still be fixed can't be read", async () => {
+    for (const never of [true, false]) {
+      for (const goes of [false, true]) {
+        const { host, clock, updates, state } = setup({ latest: NEW });
+        await updates.check();
+        const asked: unknown[] = [];
+        updates.page({
+          work: () => ({ unsaved: [], running: null }),
+          freeze: () => () => {},
+          open: () => (never ? new Promise(() => {}) : Promise.reject(new Error("no"))),
+          leave: async (points) => {
+            asked.push(points);
+            return goes;
+          },
+        });
+        const ended = updates.restart();
+        // It is read before the question, and once more after the hold.
+        for (let i = 0; i < 2; i++) {
+          await settle();
+          await clock.pass(POINTS_MS);
+        }
+        await ended;
+        expect(asked).toEqual([null]);
+        expect(host.restarted).toEqual(goes ? ["0.2.0"] : []);
+        if (!goes) expect(state()).toEqual({ kind: "ready", release: NEW });
+      }
+    }
+  });
+
+  /** A restart whose readings of the open points go as `reads` says, over and over. */
+  async function readings(reads: string[], answers: boolean[]) {
+    const { host, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const point = (message: string) => ({ file: "a.json", place: null, message });
+    const asked: (string[] | null)[] = [];
+    let [n, holds, held] = [0, 0, false];
+    const { reserve, unreserve } = host;
+    host.reserve = async () => {
+      // Without an end it would go round for good.
+      if (++holds > 10) throw new Error("it reserves for ever");
+      held = true;
+      return reserve.call(host);
+    };
+    host.unreserve = (token) => {
+      held = false;
+      return unreserve.call(host, token);
+    };
+    updates.page({
+      work: () => ({ unsaved: [], running: null }),
+      freeze: () => () => {},
+      open: async () => {
+        const read = reads[n++ % reads.length];
+        if (read === "fails") throw new Error("no");
+        return read ? [point(read)] : [];
+      },
+      leave: async (points) => {
+        // Nothing of the host is held while the person thinks.
+        expect(held).toBe(false);
+        asked.push(points?.map((p) => p.message) ?? null);
+        return answers.shift() ?? false;
+      },
+    });
+    await updates.restart();
+    return { asked, holds, restarted: host.restarted.length, state: state().kind, held };
+  }
+
+  it("asks about the reading after the hold when only that one fails, each time", async () => {
+    // Without an end to it, the person would never be asked.
+    expect(await readings(["", "fails"], [true])).toMatchObject({
+      asked: [null],
+      holds: 2,
+      restarted: 1,
+    });
+    const stays = { asked: [null], holds: 1, restarted: 0, state: "ready", held: false };
+    expect(await readings(["", "fails"], [false])).toEqual(stays);
+    // The other way round, and with none that works.
+    for (const reads of [["fails", ""], ["fails"]])
+      expect(await readings(reads, [true])).toMatchObject({ asked: [null], restarted: 1 });
+  });
+
+  it("asks about just what the reading after the hold found, also when the next has it no more", async () => {
+    expect(await readings(["", "It is odd."], [true])).toMatchObject({
+      asked: [["It is odd."]],
+      holds: 2,
+      restarted: 1,
+    });
+    // What is known by then is asked once, whatever comes in turn.
+    expect(await readings(["It is short.", "fails"], [true, true])).toMatchObject({
+      asked: [["It is short."], null],
+      restarted: 1,
+    });
   });
 
   it("a newer one that fails to download leaves the one ready as it was", async () => {
@@ -430,6 +603,136 @@ describe("restarting into it", () => {
     expect(page.frozen).toBe(0);
     await updates.retry();
     expect(host.restarts).toBe(1);
+  });
+
+  /** The host's hold, whose next `n` releases never reach it, and a publish that it holds off. */
+  function losing(host: MemoryRelease, n: number) {
+    const unreserve = host.unreserve.bind(host);
+    const lost = { left: n, asked: 0 };
+    host.unreserve = async (token) => {
+      lost.asked++;
+      if (lost.left-- > 0) throw new Error("the host was not reached");
+      return unreserve(token);
+    };
+    const publish = async () => {
+      if (host.reserved) throw new HostError("busy", "the editor is restarting to update");
+      return "started";
+    };
+    return { lost, publish };
+  }
+
+  /** A page whose last look, after the hold, finds a new point; the person then goes back or on. */
+  function finds(updates: Updates, work: () => Work, goes: () => boolean) {
+    let reads = 0;
+    updates.page({
+      work,
+      freeze: () => () => {},
+      open: async () =>
+        reads++ ? [{ file: "a.json", place: "/title", message: "It is short." }] : [],
+      leave: async () => goes(),
+    });
+  }
+
+  it("a release of the hold that got lost is asked for again on Go back, and a publish starts", async () => {
+    const { host, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    const { lost, publish } = losing(host, 1);
+    finds(
+      updates,
+      () => page.work,
+      () => false,
+    );
+    await updates.restart();
+    await settle();
+    expect(state()).toEqual({ kind: "ready", release: NEW });
+    expect([host.reserved, lost.asked]).toEqual([null, 2]);
+    expect(await publish()).toBe("started");
+    // It is done with: nothing asks for it again.
+    updates.setWork({ unsaved: [], running: null, publishing: true });
+    await settle();
+    expect(lost.asked).toBe(2);
+  });
+
+  it("lost on Go back too, it is asked for again with the next publish or run", async () => {
+    const { host, clock, updates, page } = setup({ latest: NEW });
+    await updates.check();
+    const { lost, publish } = losing(host, 2);
+    finds(
+      updates,
+      () => page.work,
+      () => false,
+    );
+    await updates.restart();
+    await settle();
+    // Nothing goes round by itself.
+    await clock.pass(EVERY_MS);
+    expect(lost.asked).toBe(2);
+    await expect(publish()).rejects.toMatchObject({ kind: "busy" });
+    updates.setWork({ unsaved: [], running: null, publishing: true });
+    await settle();
+    expect(await publish()).toBe("started");
+  });
+
+  it("never answered, it is asked for again with other work, and the restart goes on", async () => {
+    const { host, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    const unreserve = host.unreserve.bind(host);
+    let asked = 0;
+    host.unreserve = (token) => (asked++ ? unreserve(token) : new Promise(() => {}));
+    finds(
+      updates,
+      () => page.work,
+      () => true,
+    );
+    const restarting = updates.restart();
+    await settle();
+    expect([host.reserved, state().kind]).toEqual(["hold-1", "ready"]);
+    updates.setWork({ unsaved: [], running: null, publishing: true });
+    await restarting;
+    expect([asked, host.restarts]).toEqual([2, 1]);
+  });
+
+  it("lost before the restart goes on, it is asked for before the next hold, and it restarts", async () => {
+    const { host, clock, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    const { lost } = losing(host, 2);
+    finds(
+      updates,
+      () => page.work,
+      () => true,
+    );
+    await updates.restart();
+    // The host has the hold still: it waits, and can be stopped, rather than going round.
+    expect(state()).toEqual({ kind: "waiting", release: NEW, why: ["A restart is under way."] });
+    expect(lost.asked).toBe(2);
+    await clock.pass(RETRY_MS);
+    expect(host.restarts).toBe(1);
+  });
+
+  it("lost when the restart is stopped, or when it never reached the host, it is asked for again", async () => {
+    const stopped = setup({ latest: NEW });
+    await stopped.updates.check();
+    losing(stopped.host, 1);
+    // Work that comes while the host is asked: it lets go, and waits.
+    stopped.page.onFreeze = () => {
+      stopped.page.work = { unsaved: ["sample.review 1.2.0"], running: null };
+    };
+    await stopped.updates.restart();
+    expect(stopped.state().kind).toBe("waiting");
+    expect(stopped.host.reserved).not.toBeNull();
+    stopped.updates.cancelRestart();
+    await settle();
+    expect(stopped.host.reserved).toBeNull();
+
+    const { host, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    host.restart = async () => {
+      throw new Error("the host was not reached");
+    };
+    await updates.restart();
+    await settle();
+    expect(state()).toMatchObject({ kind: "failed", during: "restart" });
+    expect(host.reserved).toBeNull();
   });
 
   it("the note can be put away, and comes back when something changes", async () => {

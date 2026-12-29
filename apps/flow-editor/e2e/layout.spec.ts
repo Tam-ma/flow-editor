@@ -715,7 +715,7 @@ for (const [width, height] of [
     await role.selectOption(is === "reviewer" ? "implementer" : "reviewer");
     await page.getByRole("button", { name: "Raise them" }).click();
     await expect(page.getByTestId("save")).toHaveText(/^Save as \d+\.\d+\.\d+$/);
-    for (const label of ["Not published…", "Confirm…", "Pull request…", "Unfinished…"]) {
+    for (const label of ["Not published…", "Confirm…", "Look on GitHub…", "Pull request…"]) {
       await page.getByTestId("publish-open").evaluate((e, text) => {
         e.textContent = text;
       }, label);

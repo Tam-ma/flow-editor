@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-publish-open-points"
+description = "Enables the publish_open_points command without any pre-configured scope."
+commands.allow = ["publish_open_points"]
+
+[[permission]]
+identifier = "deny-publish-open-points"
+description = "Denies the publish_open_points command without any pre-configured scope."
+commands.deny = ["publish_open_points"]

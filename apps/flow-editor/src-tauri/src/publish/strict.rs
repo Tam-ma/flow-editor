@@ -1,7 +1,9 @@
 //! JSON that is read more strictly than serde does: no name twice in an object, of which serde
-//! keeps only the last.
+//! keeps only the last, and no list in place of an object, which serde takes for its fields in turn.
 
-use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use serde::de::{
+    Deserialize, DeserializeOwned, Deserializer, Error, MapAccess, SeqAccess, Visitor,
+};
 use serde_json::{Map, Value};
 use std::fmt;
 
@@ -60,9 +62,34 @@ pub fn json(text: &str) -> Option<Value> {
     serde_json::from_str::<Strict>(text).ok().map(|v| v.0)
 }
 
+/// A struct from an object with its fields, and from nothing else. None of its own fields may be a
+/// struct: only the outermost is looked at.
+pub fn object<T: DeserializeOwned>(value: &Value) -> Option<T> {
+    let value = value.is_object().then_some(value)?;
+    T::deserialize(value).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takes_no_list_for_an_object() {
+        #[derive(Debug, PartialEq, serde::Deserialize)]
+        struct Two {
+            a: String,
+            b: u64,
+        }
+        let read = |text: &str| object::<Two>(&serde_json::from_str(text).unwrap());
+        let two = Two {
+            a: "x".into(),
+            b: 1,
+        };
+        assert_eq!(read(r#"{"b":1,"a":"x","c":null}"#), Some(two));
+        for bad in [r#"["x",1]"#, r#"{"a":"x"}"#, r#"{"a":1,"b":1}"#, "null"] {
+            assert_eq!(read(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn reads_what_serde_reads_but_no_name_twice() {

@@ -2,7 +2,7 @@
 import { useId, useState } from "react";
 import type { PublishPlan, ReviewAgent, ReviewAnswers, ReviewFinding } from "./host.ts";
 import { Details, Others, Row, Stages, sentence } from "./parts.tsx";
-import { answersOf } from "./review.ts";
+import { answersOf, withReasons } from "./review.ts";
 import type { JobVersion } from "./session.ts";
 
 /** The most changes of one version that are listed at once. */
@@ -36,6 +36,10 @@ function What(props: { of: JobVersion; first: boolean; named: boolean }) {
   );
 }
 
+const things = (n: number) => (n === 1 ? "one thing" : `${n} things`);
+const leftOver = (n: number) =>
+  `${things(n)} from ${n === 1 ? "an earlier review is" : "earlier reviews are"} left`;
+
 /** One thing the review found, next to the way to its step. */
 function Finding(props: {
   of: ReviewFinding;
@@ -60,14 +64,15 @@ function Finding(props: {
       </div>
       <p>{f.message}</p>
       {f.change ? <p className="muted">{f.change}</p> : null}
-      {f.earlier ? (
-        <p className="muted small">
-          An earlier review found this, and the flow has not changed since.
-        </p>
-      ) : null}
+      {f.earlier ? <p className="muted small">An earlier review found this.</p> : null}
       {must && props.reason !== null ? (
         <label htmlFor={id}>
           Why it goes out as it is
+          <span className="muted small">
+            What you write here will stand in the pull request. Check it: of what is private, the
+            app takes out only the paths of your home and temporary folders, and what may be a
+            sign-in in a web address.
+          </span>
           <input
             id={id}
             value={props.reason}
@@ -86,8 +91,13 @@ export function Confirm(props: {
   versions: readonly JobVersion[];
   agents: readonly ReviewAgent[] | null;
   telling: boolean;
+  /** The host still asks what was answered already: it may be cancelled all the same. */
+  still: boolean;
   /** The file was changed after it was checked. */
   changed: boolean;
+  /** What to say once the yes went to the host: then it asks nothing, until the host does. */
+  sent: string | null;
+  onClose: () => void;
   /** Where in its flow a finding is, in words; null when that is the whole flow. */
   whereIs: (f: ReviewFinding) => string | null;
   onYes: (answers: ReviewAnswers) => void;
@@ -101,19 +111,26 @@ export function Confirm(props: {
 }) {
   const { plan, versions, telling, agents } = props;
   const { review } = plan;
+  /** What ends it can be asked for again once that may have got lost; a yes cannot. */
+  const ending = telling && !props.still;
   const [reasons, setReasons] = useState<ReadonlyMap<number, string>>(new Map());
-  const [without, setWithout] = useState("");
   /** The person wants it out as it is, and is asked why. */
   const [anyway, setAnyway] = useState(false);
-  const unreviewed = !plan.pushed && review.why !== null;
-  /** What earlier reviews found was lost: only a review again can say what it was. */
-  const lost = !plan.pushed && !!review.history;
-  const musts = plan.pushed ? [] : review.findings.filter((f) => f.severity === "must_fix");
-  const notes = plan.pushed ? [] : review.findings.filter((f) => f.severity === "note");
+  const unreviewed = review.why !== null;
+  const musts = review.findings.filter((f) => f.severity === "must_fix");
+  const notes = review.findings.filter((f) => f.severity === "note");
   const [must] = musts;
-  const holds = lost || unreviewed || musts.length > 0;
-  const answers = plan.pushed ? { kept: [], skipped: null } : answersOf(review, reasons, without);
-  const ready = agents?.find((a) => a.why === null && a.chosen) ?? agents?.find((a) => !a.why);
+  /** What this review found itself, and what is left from those before. */
+  const left = musts.filter((f) => f.earlier).length;
+  const fresh = musts.length - left;
+  const holds = unreviewed || musts.length > 0;
+  const answers = answersOf(review, reasons);
+  /** The agent that made this review, or was to make it; another one only when it is not ready. */
+  const same = agents?.find((a) => a.id === review.agent);
+  const ready = same?.why === null ? same : agents?.find((a) => a.why === null);
+  /** Named on the button. Without any there is no asking. */
+  const who = ready ?? (review.agent ? undefined : agents?.[0]);
+  const next = who?.id ?? review.agent;
   const several = versions.length > 1;
   const finding = (f: ReviewFinding) => {
     const i = review.findings.indexOf(f);
@@ -128,6 +145,26 @@ export function Confirm(props: {
       />
     );
   };
+  if (props.sent) {
+    return (
+      <>
+        <Stages at="Publishing" is="now" />
+        <p role="status" data-testid="sent">
+          {props.sent}
+        </p>
+        <div className="dialog-actions">
+          {props.still ? (
+            <button type="button" onClick={props.onCancel}>
+              Cancel
+            </button>
+          ) : null}
+          <button type="button" onClick={props.onClose}>
+            Go on in the background
+          </button>
+        </div>
+      </>
+    );
+  }
   if (props.changed) {
     return (
       <>
@@ -135,7 +172,7 @@ export function Confirm(props: {
           You changed it after it was checked, so it has to be checked and reviewed again.
         </div>
         <div className="dialog-actions">
-          <button type="button" className="primary" disabled={telling} onClick={props.onAgain}>
+          <button type="button" className="primary" disabled={ending} onClick={props.onAgain}>
             Check it again
           </button>
         </div>
@@ -158,100 +195,81 @@ export function Confirm(props: {
         </div>
       ) : null}
       <Others of={plan.others} onPull={props.onPull} />
-      {plan.pushed ? (
-        <p>It is on GitHub already. It is published by itself once the checks there are green.</p>
-      ) : null}
       {versions.map((v, i) => (
         <What key={v.file} of={v} named={several} first={plan.before[i] === null} />
       ))}
-      {plan.pushed ? null : (
-        <section className="publish-review" data-testid="review" aria-label="The review">
-          {lost ? (
-            <div className="banner-note warn" data-testid="review-lost">
-              <strong>What earlier reviews found could not be read on this computer,</strong> so it
-              cannot be published until it is reviewed again.
-              <Details>{sentence(review.history ?? "")}</Details>
-            </div>
-          ) : null}
-          {unreviewed ? (
-            <div className="banner-note warn">
-              <strong>Nobody has reviewed it.</strong> {sentence(review.why ?? "")}
-            </div>
-          ) : must ? (
-            <p>
-              <strong>
-                {review.name} found {musts.length === 1 ? "one thing" : `${musts.length} things`}{" "}
-                that must be fixed.
-              </strong>
-            </p>
-          ) : (
-            <p className="publish-clean">
-              <strong>{review.name} reviewed it, and found nothing that must be fixed.</strong>
-            </p>
-          )}
-          {review.personal ? (
-            <p className="muted small" data-testid="personal">
-              {agents?.find((a) => a.id === review.agent)?.name ?? "The agent"} also uses your own
-              settings on this computer, which may change what it finds.
-            </p>
-          ) : null}
-          {review.findings.length ? (
-            <ul className="findings">
-              {musts.map(finding)}
-              {notes.map(finding)}
-            </ul>
-          ) : null}
-          {unreviewed && anyway ? (
-            <label>
-              Why it goes out without a review
-              <input
-                value={without}
-                maxLength={300}
-                onChange={(e) => setWithout(e.target.value)}
-                data-testid="skip-reason"
-              />
-            </label>
-          ) : null}
-        </section>
-      )}
+      <section className="publish-review" data-testid="review" aria-label="The review">
+        {unreviewed ? (
+          <div className="banner-note warn">
+            <strong>
+              {review.findings.length
+                ? "This time nobody reviewed it, so it cannot be sent."
+                : "Nobody has reviewed it, so it cannot be sent."}
+            </strong>{" "}
+            {sentence(review.why ?? "")}
+            {review.findings.length ? " What is listed here was found by an earlier review." : null}
+          </div>
+        ) : must ? (
+          <p>
+            <strong>
+              {review.name} found {fresh ? things(fresh) : "nothing new"} that must be fixed
+              {left ? `, ${fresh ? "and" : "but"} ${leftOver(left)}` : null}.
+            </strong>
+          </p>
+        ) : (
+          <p className="publish-clean">
+            <strong>{review.name} reviewed it, and found nothing that must be fixed.</strong>
+          </p>
+        )}
+        {review.personal ? (
+          <p className="muted small" data-testid="personal">
+            {agents?.find((a) => a.id === review.agent)?.name ?? "The agent"} also uses your own
+            settings on this computer, which may change what it finds.
+          </p>
+        ) : null}
+        {review.findings.length ? (
+          <ul className="findings">
+            {musts.map(finding)}
+            {notes.map(finding)}
+          </ul>
+        ) : null}
+      </section>
       <p data-testid="sends">
-        {holds && !anyway ? "Nothing has been sent yet. Publishing" : "Publishing"} sends it to
-        GitHub as {plan.account ? <strong>{plan.account}</strong> : "your GitHub account"}. It is
-        then published by itself, as soon as the checks there are green.
+        {holds && !anyway ? "Nothing has been sent yet. Publishing it" : "This"} opens a pull
+        request on GitHub as{" "}
+        {plan.account ? <strong>{plan.account}</strong> : "your GitHub account"}. The app doesn't
+        merge it, because one review here is not enough: people merge it once its three reviews and
+        its checks have passed.
       </p>
       <Details>
-        <Plan plan={plan} versions={versions} />
+        <Plan
+          plan={plan}
+          text={withReasons(
+            plan.body,
+            musts.map((f) => reasons.get(review.findings.indexOf(f)) ?? ""),
+          )}
+        />
       </Details>
       <div className="dialog-actions">
-        <button type="button" onClick={props.onCancel} disabled={telling}>
+        <button type="button" onClick={props.onCancel} disabled={ending}>
           Cancel
         </button>
-        {holds && !lost ? (
+        {must && !unreviewed ? (
           <button
             type="button"
             onClick={() => (anyway && answers ? props.onYes(answers) : setAnyway(true))}
             disabled={telling || (anyway && !answers)}
             data-testid="publish-anyway"
           >
-            {anyway ? "Publish anyway" : "Publish anyway…"}
+            {anyway ? "Open it anyway" : "Open it anyway…"}
           </button>
         ) : null}
-        {lost ? (
-          <button
-            type="button"
-            className="primary"
-            onClick={() => props.onReview(ready?.id ?? agents?.[0]?.id ?? "claude")}
-            disabled={telling}
-            data-testid="publish-review"
-          >
-            Review it again
-          </button>
-        ) : must ? (
+        {must && !unreviewed ? (
           <button
             type="button"
             className="primary"
             onClick={() => props.onFix(must)}
-            disabled={telling}
+            disabled={ending}
             data-testid="publish-fix"
           >
             Fix it
@@ -260,11 +278,11 @@ export function Confirm(props: {
           <button
             type="button"
             className="primary"
-            onClick={() => props.onReview(ready?.id ?? agents?.[0]?.id ?? "claude")}
-            disabled={telling}
+            onClick={() => next && props.onReview(next)}
+            disabled={telling || !next}
             data-testid="publish-review"
           >
-            {ready ? `Review it with ${ready.name}` : "Try the review again"}
+            {who ? `Review it with ${who.name}` : "Try the review again"}
           </button>
         ) : (
           <button
@@ -274,7 +292,7 @@ export function Confirm(props: {
             disabled={telling}
             data-testid="publish-yes"
           >
-            Publish
+            Open the pull request
           </button>
         )}
       </div>
@@ -282,8 +300,8 @@ export function Confirm(props: {
   );
 }
 
-/** All that is about to be sent, to the letter. */
-function Plan(props: { plan: PublishPlan; versions: readonly JobVersion[] }) {
+/** All that is about to be sent. The host cleans a reason once more. */
+function Plan(props: { plan: PublishPlan; text: string }) {
   const { plan } = props;
   const { review } = plan;
   return (
@@ -304,7 +322,7 @@ function Plan(props: { plan: PublishPlan; versions: readonly JobVersion[] }) {
       <Row name="Title">{plan.title}</Row>
       <Row name="Text">
         {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a long text is scrolled by keyboard */}
-        <pre tabIndex={0}>{plan.body}</pre>
+        <pre tabIndex={0}>{props.text}</pre>
       </Row>
       <Row name="Checked with">
         {plan.checks

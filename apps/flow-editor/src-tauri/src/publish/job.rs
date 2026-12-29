@@ -3,19 +3,19 @@
 use super::block::{harmless, shown, Block};
 use super::check::{sha256, Bench};
 use super::hub::{self, Account, Copy};
-use super::left::Notes;
-use super::merge::Merge;
+use super::left::{Never, Note, Notes, Opened, Unnoted, Version};
 use super::review::{self, Answers, FileHash, Review};
 use super::shell::{End, Shell};
 use super::tools::Need;
 use super::{
-    branch_of, hold, Finish, Flow, Job, Plan, Pull, Reply, Request, Setup, State, Step, FLOWS,
+    Contents, Failure, Fate, Flow, Job, Plan, Pull, Reply, Request, Setup, State, Step, FLOWS,
 };
 use crate::flows;
 use crate::layout::Layout;
-use crate::published::plain;
+use crate::published::{is_revision, plain};
 use std::collections::BTreeSet;
 use std::fs;
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 
 /// The programs the flows need.
@@ -66,9 +66,21 @@ struct Words {
 }
 
 impl Words {
-    /// The whole text of the pull request, which ends with what became of the review.
-    fn with(&self, review: &Review, answers: &Answers) -> String {
-        let mut text = self.body.clone();
+    /// The whole text of the pull request, which ends with what became of the review. GitHub opens
+    /// one for a branch, not for a commit, so the text says which commit the review is of.
+    fn with(&self, review: &Review, answers: &Answers, commit: &str) -> String {
+        if review.why.is_some() {
+            // It is only shown, for nothing goes out so.
+            return format!(
+                "{}\nThere is no review yet that it can be published with.\n",
+                self.body
+            );
+        }
+        let mut text = format!(
+            "{}\nThe review at the end of this text is of commit `{commit}`. It covers \
+             no other commit that this branch has or gets.\n",
+            self.body
+        );
         if review.personal {
             text.push_str(
                 "\nThe agent that reviewed this also had personal instructions of the person who \
@@ -96,41 +108,85 @@ fn words(summary: &str, flows: &[Flow]) -> Words {
         }
     }
     Words {
-        branch: branch_of(folder, &c.id, &c.version),
+        branch: first.version().branch(),
         title: format!("{folder}/{}@{}: {}", c.id, c.version, harmless(summary)),
         body,
     }
 }
 
-/// How a publish ends well.
+/// How a publish ends when nothing went wrong.
 pub(super) enum Done {
     Opened {
         pull: Pull,
-        /// It was there before.
-        already: bool,
+        contents: Contents,
+        stranger: bool,
+        unnoted: Option<Unnoted>,
     },
-    /// The branch that was left is gone.
-    Removed,
+    /// The branch is there already, and nothing was sent.
+    Exists { branch: String, pull: Option<Pull> },
+}
+
+/// What was sent, before its note says so.
+enum Sent {
+    Opened(hub::New),
+    /// The branch was there already.
+    Exists,
+}
+
+/// What `work` ends with. When it breaks down in the middle, nobody knows how far it came: that is
+/// an end like any other, or the publish would never be over.
+fn caught<T>(work: impl FnOnce() -> Result<T, End>) -> Result<T, End> {
+    std::panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| {
+        Err(Failure {
+            message: "the app broke down in the middle of it".into(),
+            fate: Fate::Unknown,
+            ..Failure::default()
+        }
+        .into())
+    })
 }
 
 impl Job {
     /// All of it, on a thread of its own. The job's folder is gone when it is over.
     pub(super) fn run(&self, work: impl FnOnce(&Job) -> Result<Done, End>) {
-        let end = work(self);
+        let end = caught(|| work(self)).map_err(|end| match end {
+            // Before anything could be sent it is known that nothing was.
+            End::Failed(f) if f.fate == Fate::Unknown && !self.stop.is_late() => Failure {
+                fate: Fate::NotOpened,
+                ..*f
+            }
+            .into(),
+            end => end,
+        });
         let mut now = self.progress.lock().unwrap();
         let step = match &now.state {
             State::Working { step, .. } => *step,
-            _ => Step::Push,
+            _ => Step::Prepare,
         };
         now.state = match end {
-            Ok(Done::Opened { pull, already }) => State::Opened { pull, already },
-            Ok(Done::Removed) | Err(End::Cancelled) => State::Cancelled,
+            Ok(Done::Opened {
+                pull,
+                contents,
+                stranger,
+                unnoted,
+            }) => State::Opened {
+                pull,
+                contents,
+                stranger,
+                unnoted,
+            },
+            Ok(Done::Exists { branch, pull }) => State::Exists { branch, pull },
+            Err(End::Cancelled) => State::Cancelled,
             Err(End::Failed(f)) => State::Failed {
                 step,
                 message: f.message,
+                fate: f.fate,
                 missing: f.missing,
                 report: f.report,
                 log: f.log,
+                unnoted: f.unnoted,
+                changed: f.changed,
+                branch: f.branch,
             },
         };
         now.over = true;
@@ -145,23 +201,6 @@ impl Job {
         if let State::Working { said, .. } = &mut self.progress.lock().unwrap().state {
             *said = Some(line.chars().take(300).collect());
         }
-    }
-
-    /// What was said yes to after the branch was sent is still all that is known of these files:
-    /// no other editor found more in them since, and nothing that was found was damaged. Else it
-    /// ends where the review is, and is left to be taken back.
-    fn still(&self, plan: &Plan) -> Result<(), End> {
-        if self
-            .past
-            .lock()
-            .unwrap()
-            .again(&plan.review, None)
-            .is_some()
-        {
-            self.step(Step::Review);
-            return Err(STALE.into());
-        }
-        Ok(())
     }
 
     /// Shows the plan and waits for the answer.
@@ -206,10 +245,10 @@ impl Job {
         let shell = self.shell(setup, &needs(flows, setup.auth.uses_gh()), marks)?;
         self.step(Step::SignIn);
         let name = whose(&shell, setup)?;
-        let mut account = hub::sign_in(&shell)?;
-        let mut was = notes.account().filter(|a| *a != account.login);
+        let account = hub::sign_in(&shell)?;
+        let was = notes.account().filter(|a| *a != account.login);
         let words = words(request.summary.trim(), flows);
-        let (mut agent, mut last) = (request.agent.clone().or_else(|| notes.agent()), None);
+        let (mut agent, mut last) = (request.agent.clone(), None);
         let mut tries = 0;
         loop {
             self.step(Step::Fetch);
@@ -229,41 +268,38 @@ impl Job {
                 bench,
             };
             let base = work.bench.fetch()?;
-            if let Some(pull) = work.already(&base)? {
-                return Ok(Done::Opened {
-                    pull,
-                    already: true,
-                });
+            if let Some(there) = work.already(&base)? {
+                return Ok(there);
             }
             work.bench.place()?;
             self.step(Step::Check);
             let checks = work.bench.check()?;
             work.unchanged()?;
             let before = work.bench.before(&base)?;
-            // `anew`: the answer from before is no review of what is known now.
-            let mut reviewed = |agent: Option<&str>, anew: bool| {
+            let mut reviewed = |agent: Option<&str>| {
                 self.step(Step::Review);
                 let before: Vec<_> = before.iter().map(|b| b.as_ref().map(|b| &*b.1)).collect();
                 let about = (&before[..], &request.reference[..]);
-                let (found, asked) =
-                    review::review(&shell, &setup.finder, agent, flows, about, &mut last, anew)?;
-                Ok::<_, End>(self.past.lock().unwrap().with(found, flows, asked))
+                let found = review::review(&shell, &setup.finder, agent, flows, about, &mut last)?;
+                let found = self.past.lock().unwrap().with(found, flows);
+                self.step(Step::Prepare);
+                found.ok_or(End::Cancelled)
             };
-            let review = reviewed(agent.as_deref(), false)?;
-            let mut author = Author::new(&name, &account);
+            let review = reviewed(agent.as_deref())?;
+            let author = Author::new(&name, &account);
             let files: BTreeSet<&str> = flows.iter().map(|f| &*f.chosen.file).collect();
+            let commit = work.commit(&base, &author)?;
             let mut plan = Plan {
                 ask: 0,
                 account: account.login.clone(),
                 was: was.clone(),
                 repository: FLOWS.into(),
                 author: author.shown(),
-                commit: work.commit(&base, &author)?,
+                commit: commit.clone(),
                 branch: words.branch.clone(),
                 title: words.title.clone(),
-                body: words.with(&review, &Answers::default()),
+                body: words.with(&review, &Answers::default(), &commit),
                 files: flows.iter().map(|f| f.chosen.file.clone()).collect(),
-                folders: flows.iter().map(|f| f.folder.clone()).collect(),
                 checks,
                 review,
                 before: before
@@ -275,151 +311,42 @@ impl Job {
                         })
                     })
                     .collect(),
-                others: hub::others(&shell, &files, None)?,
+                others: hub::others(&shell, &files)?,
                 moved: tries > 0,
-                pushed: false,
-                broken: None,
-                own_copy: setup.auth.is_own_copy(),
                 folder: shell.files.dir.clone(),
             };
-            // What was checked is what main has now, or it is checked again; and who said yes is
-            // who sends it, or they are asked again.
+            // What was checked is what main has now, or it is checked again.
             let said = loop {
                 unedited(setup, flows)?;
                 let answers = match self.ask(&plan)? {
                     Reply::Yes(answers) => answers,
                     Reply::Review(other) => {
-                        // What was found before could not be read: only a new review will do.
-                        let anew = plan.review.history.is_some();
-                        plan.review = reviewed(Some(&other), anew)?;
-                        plan.body = words.with(&plan.review, &Answers::default());
+                        plan.review = reviewed(Some(&other))?;
+                        plan.body = words.with(&plan.review, &Answers::default(), &plan.commit);
                         agent = Some(other);
                         continue;
                     }
                 };
-                // Another editor may have found something in these files meanwhile.
-                if let Some(review) = self.past.lock().unwrap().again(&plan.review, Some(flows)) {
-                    plan.review = review;
-                    plan.body = words.with(&plan.review, &Answers::default());
-                    continue;
-                }
                 unedited(setup, flows)?;
                 if work.bench.copy.main(false)? != base {
                     break None;
                 }
-                if hub::account(&shell)? == account {
-                    break Some(answers);
-                }
-                was = Some(std::mem::replace(&mut account, hub::sign_in(&shell)?).login);
-                author = Author::new(&name, &account);
-                (plan.account, plan.was) = (account.login.clone(), was.clone());
-                (plan.author, plan.commit) = (author.shown(), work.commit(&base, &author)?);
-                plan.others = hub::others(&shell, &files, None)?;
+                break Some(answers);
             };
             if let Some(answers) = said {
-                unedited(setup, flows)?;
-                plan.body = words.with(&plan.review, &answers);
-                // What a program complained of is for this window only.
-                plan.review.details.clear();
+                plan.body = words.with(&plan.review, &answers, &plan.commit);
                 let send = Send {
                     job: self,
+                    account: &account,
                     copy: &work.bench.copy,
                     notes,
-                    plan,
+                    plan: &plan,
+                    versions: flows.iter().map(Flow::version).collect(),
                 };
-                return send.all();
+                return send.all(|| unedited(setup, flows));
             }
             let _ = fs::remove_dir_all(&work.bench.copy.dir);
             tries += 1;
-        }
-    }
-
-    /// Goes on with what an earlier publish left.
-    pub(super) fn finish(
-        &self,
-        setup: &Setup,
-        mut plan: Plan,
-        how: Finish,
-        marks: Option<PathBuf>,
-        notes: &Notes,
-    ) -> Result<Done, End> {
-        let held = plan.folders.iter().find_map(|f| hold(f));
-        if let (Some(why), Finish::Open) = (held, how) {
-            return Err(why.into());
-        }
-        let finish_needs: &[Need] = if setup.auth.uses_gh() {
-            &[Need::Git, Need::Gh]
-        } else {
-            &[Need::Git]
-        };
-        let shell = self.shell(setup, finish_needs, marks)?;
-        self.step(Step::SignIn);
-        plan.account = hub::sign_in(&shell)?.login;
-        (plan.was, plan.moved, plan.pushed) = (None, false, true);
-        plan.folder = shell.files.dir.clone();
-        self.step(Step::Fetch);
-        let dir = shell.files.dir.join("flows");
-        let copy = Copy::new(&shell, dir, FLOWS, setup.target.url(FLOWS), &[])?;
-        let (branch, commit) = (plan.branch.clone(), plan.commit.clone());
-        match copy.branch(&branch)? {
-            None => {
-                notes.drop(&commit);
-                return match how {
-                    Finish::Remove => Ok(Done::Removed),
-                    Finish::Open => Err(format!(
-                        "the branch {branch} is not in {FLOWS} any more: publish again"
-                    )
-                    .into()),
-                };
-            }
-            Some(tip) if tip != commit => {
-                notes.drop(&commit);
-                return Err(format!(
-                    "somebody changed the branch {branch} in {FLOWS}, so it is left as it is"
-                )
-                .into());
-            }
-            Some(_) => {}
-        }
-        let there = hub::pull(&shell, &branch)?;
-        if let Some(other) = there.as_ref().filter(|o| !o.is_of(&plan)) {
-            // It has the branch now, and is theirs.
-            notes.drop(&commit);
-            return Err(not_ours(&other.pull).into());
-        }
-        let there = there.map(|o| o.pull);
-        if let (Some(pull), Finish::Remove) = (&there, how) {
-            notes.drop(&commit);
-            return Ok(Done::Opened {
-                pull: pull.clone(),
-                already: true,
-            });
-        }
-        let files: BTreeSet<&str> = plan.files.iter().map(|f| &**f).collect();
-        plan.others = hub::others(&shell, &files, there.as_ref().map(|p| p.number))?;
-        let send = Send {
-            job: self,
-            copy: &copy,
-            notes,
-            plan,
-        };
-        match how {
-            Finish::Remove => {
-                self.stop.too_late()?;
-                self.step(Step::Push);
-                send.take_back().map(|()| Done::Removed)
-            }
-            Finish::Open => {
-                // A no leaves it as it was: noted, and to be finished another time.
-                self.ask(&send.plan)?;
-                self.still(&send.plan)?;
-                self.stop.too_late()?;
-                match there {
-                    // It is there already, and is only to be merged.
-                    Some(pull) => send.opened(pull, true),
-                    None => send.open(),
-                }
-            }
         }
     }
 }
@@ -443,17 +370,8 @@ fn unedited(setup: &Setup, flows: &[Flow]) -> Result<(), End> {
     Ok(())
 }
 
-const STALE: &str = "something was found in these files since it was said yes to, or what was \
-                     found was damaged on this computer. Take it back, and publish it again, with \
-                     a new review";
-
-fn not_ours(pull: &Pull) -> String {
-    format!(
-        "the branch has a pull request that this app did not open, or that was changed since: look \
-         at {}",
-        pull.url
-    )
-}
+/// Where a branch of the flows repository is put to be read.
+const THERE: &str = "refs/publish/there";
 
 /// The name the person commits with, as git has it in the flows checkout, which must be a clone of
 /// the flows repository. Empty when it has none.
@@ -461,6 +379,10 @@ fn whose(shell: &Shell, setup: &Setup) -> Result<String, End> {
     let checkout = plain(&setup.flows);
     let set = |name: &str| -> Result<String, End> {
         let said = shell.theirs(&checkout, &["config", "--get", name])?;
+        // 1 is its answer when there is none.
+        if !matches!(said.code, Some(0 | 1)) {
+            return Err(format!("the settings of git cannot be read: {}", said.why()).into());
+        }
         Ok(said.out.trim().to_owned())
     };
     let origin = set("remote.origin.url")?;
@@ -489,33 +411,26 @@ struct Work<'a> {
 }
 
 impl Work<'_> {
-    /// The pull request of this very publish, when there is one: with these files, and no others.
-    fn already(&self, base: &str) -> Result<Option<Pull>, End> {
+    /// Whether the branch is on GitHub already, and with it the open pull request that has these very
+    /// files and no others. Who opened it, and whether it was reviewed, is not looked at.
+    fn already(&self, base: &str) -> Result<Option<Done>, End> {
         let branch = &self.words.branch;
         let Some(tip) = self.bench.copy.branch(branch)? else {
             return Ok(None);
         };
-        let Some(there) = hub::pull(self.bench.shell, branch)? else {
-            return Err(format!(
-                "{FLOWS} has a branch {branch} already, with no open pull request. Open one from \
-                 it, or delete it there, and try again"
-            )
-            .into());
+        let open = hub::pulls(self.bench.shell, branch)?;
+        let pull = match open.into_iter().next() {
+            Some(p) if p.head == tip && p.base == "main" && self.has_just_these(base, &tip)? => {
+                Some(p.pull)
+            }
+            _ => None,
         };
-        if there.head == tip && self.has_just_these(base, &tip)? {
-            return Ok(Some(there.pull));
-        }
-        Err(format!(
-            "pull request #{} of {FLOWS} has the name of this version, {branch}, and not the same \
-             files and text. Look at it first",
-            there.pull.number
-        )
-        .into())
+        let branch = branch.clone();
+        Ok(Some(Done::Exists { branch, pull }))
     }
 
     /// Whether a commit on GitHub adds the chosen files as they are here, and changes nothing else.
     fn has_just_these(&self, base: &str, tip: &str) -> Result<bool, End> {
-        const THERE: &str = "refs/publish/there";
         let from = format!("+refs/heads/{}:{THERE}", self.words.branch);
         self.bench.copy.fetch(&[&from], false)?;
         Ok(self.bench.copy.at(THERE)? == tip
@@ -566,163 +481,174 @@ impl Work<'_> {
     }
 }
 
-/// Sends what was said yes to. Whatever happens on the way, GitHub is asked what is there, and
-/// what stays there without a pull request stays noted.
+/// Sends what was said yes to, once: a branch, and the request to open its pull request.
 struct Send<'a> {
     job: &'a Job,
+    /// Who said yes.
+    account: &'a Account,
     copy: &'a Copy<'a>,
     notes: &'a Notes,
-    plan: Plan,
+    plan: &'a Plan,
+    versions: Vec<Version>,
 }
 
 impl Send<'_> {
-    fn all(mut self) -> Result<Done, End> {
+    /// `unedited` says whether the files are still the ones that were reviewed.
+    fn all(self, unedited: impl Fn() -> Result<(), End>) -> Result<Done, End> {
+        let Plan { branch, commit, .. } = self.plan;
         self.job.stop.too_late()?;
-        self.plan.pushed = true;
-        self.notes
-            .keep(&self.plan)
-            .map_err(|e| format!("nothing was sent, because it could not be noted here: {e}"))?;
-        self.notes.signed(&self.plan.account);
+        let _one = self.notes.sending()?;
+        // Another editor may have sent one of these versions meanwhile.
+        self.notes.free(&self.versions)?;
+        self.same_account()?;
+        if self.copy.branch(branch)?.is_some() {
+            let branch = branch.clone();
+            return Ok(Done::Exists { branch, pull: None });
+        }
+        unedited()?;
         self.job.step(Step::Push);
-        self.push()?;
-        self.open()
-    }
-
-    /// Its pull request is open. From here on the app follows it until it is merged, and that is on
-    /// the disk before the note of the publish goes.
-    fn opened(&self, pull: Pull, already: bool) -> Result<Done, End> {
-        let plan = &self.plan;
-        let noted = match Merge::new(plan, &pull) {
-            Some(merge) => self.job.merges.add(&merge).map_err(|e| e.to_string()),
-            None => Err("it is not whole".into()),
+        let note = Note {
+            publish: self.job.id.clone(),
+            branch: branch.clone(),
+            versions: self.versions.clone(),
+            commit: commit.clone(),
+            never: None,
+            opened: None,
+            changed: false,
         };
-        noted.map_err(|e| {
-            format!(
-                "pull request #{} is open, and that it is to be merged could not be noted on this \
-                 computer: {e}. It is not merged by itself before you finish this publish",
-                pull.number
-            )
-        })?;
-        if let Err(why) = self.job.past.lock().unwrap().forget(&plan.review) {
-            // What was found comes back with the next publish of these files.
-            self.job.said(&why);
+        if let Err(e) = self.notes.keep(&note, None) {
+            let Unnoted { why, unsure, .. } = e.into();
+            let because = if unsure {
+                "the app couldn't confirm that its note was saved here"
+            } else {
+                "it could not be noted here"
+            };
+            // Nothing was sent, so a note that is there all the same goes.
+            let left = unsure.then(|| self.notes.drop(&note).err()).flatten();
+            return Err(Failure {
+                message: format!("nothing was sent, because {because}: {why}"),
+                unnoted: left.map(Unnoted::from),
+                ..Failure::default()
+            }
+            .into());
         }
-        self.notes.drop(&plan.commit);
-        Ok(Done::Opened { pull, already })
+        self.notes.signed(&self.account.login);
+        let end = caught(|| self.sent());
+        self.settle(&note, end)
     }
 
-    fn push(&self) -> Result<(), End> {
-        let Plan { branch, commit, .. } = &self.plan;
-        let (why, ended) = match self.copy.create(branch, commit) {
-            Ok(said) if said.ok() => return Ok(()),
-            Ok(said) => (said.why(), true),
-            Err(End::Failed(f)) => (f.message, false),
-            Err(end) => return Err(end),
-        };
-        let why = format!("the branch could not be pushed: {why}");
-        match self.copy.branch(branch) {
-            // Nobody else has this commit: it did arrive.
-            Ok(Some(tip)) if tip == *commit => Ok(()),
-            Ok(Some(_)) => {
-                self.notes.drop(commit);
-                Err(format!(
-                    "somebody made the branch {branch} in {FLOWS} meanwhile. It was left as it is"
-                )
-                .into())
-            }
-            Ok(None) if ended => {
-                self.notes.drop(commit);
-                Err(why.into())
-            }
-            Ok(None) => Err(format!("{why}. It is not there now, and may still arrive").into()),
-            Err(End::Failed(_)) => {
-                Err(format!("{why}. Nobody can say now whether {branch} is in {FLOWS}").into())
-            }
-            Err(end) => Err(end),
-        }
-    }
-
-    /// Opens the pull request of the branch, as the account that was said yes to.
-    fn open(mut self) -> Result<Done, End> {
-        self.job.step(Step::Open);
-        let shell = self.copy.shell;
-        loop {
-            let now = match hub::account(shell) {
-                Ok(now) if now.login == self.plan.account => break,
-                Ok(_) => hub::sign_in(shell),
-                Err(e) => Err(e),
-            };
-            let now = match now {
-                Ok(now) => now,
-                Err(End::Failed(f)) => return self.undo(&f.message),
-                Err(end) => return Err(end),
-            };
-            let before = std::mem::replace(&mut self.plan.account, now.login);
-            self.plan.was = Some(before);
-            self.job.stop.early();
-            let said = self.job.ask(&self.plan);
-            if said.is_err() {
-                self.job.stop.clean_up();
-                self.job.step(Step::Open);
-                return self.take_back().map(|()| Done::Removed);
-            }
-            self.job.stop.too_late()?;
-            self.job.step(Step::Open);
-        }
-        // Another editor may have found something in these files while the branch was sent, or
-        // while the person was asked again: then the branch is left, to be taken back.
-        self.job.still(&self.plan)?;
+    /// Sends it, and says how that ended. What that means for its note is for [`Self::settle`].
+    fn sent(&self) -> Result<Sent, End> {
         let Plan {
+            branch,
+            commit,
             title,
             body,
-            branch,
             ..
-        } = &self.plan;
-        match hub::open(shell, title, body, branch) {
-            Ok(pull) => self.opened(pull, false),
-            Err(End::Failed(f)) => self.undo(&f.message),
-            Err(end) => Err(end),
+        } = self.plan;
+        if !self.copy.create(branch, commit)? {
+            return Ok(Sent::Exists);
         }
-    }
-
-    /// No pull request, as far as is known here. GitHub knows better: the answer may be what went
-    /// missing. With none there, the branch is taken back.
-    fn undo(&self, why: &str) -> Result<Done, End> {
-        let why = format!("the pull request was not opened: {why}");
-        let Plan { branch, .. } = &self.plan;
-        match hub::pull(self.copy.shell, branch) {
-            Ok(Some(there)) if there.is_of(&self.plan) => self.opened(there.pull, false),
-            Ok(Some(there)) => {
-                // It has the branch now, and is theirs.
-                self.notes.drop(&self.plan.commit);
-                Err(format!("{why}. And {}", not_ours(&there.pull)).into())
+        self.job.step(Step::Open);
+        self.same_account()?;
+        let now = self.copy.branch(branch)?;
+        if now.as_ref() != Some(commit) {
+            let changed = now.is_some();
+            let did = if changed { "changed" } else { "removed" };
+            return Err(Failure {
+                message: format!(
+                    "somebody {did} the branch {branch} in {FLOWS} meanwhile. No pull request was \
+                     asked for"
+                ),
+                changed,
+                ..Failure::default()
             }
-            Ok(None) => match self.take_back() {
-                Ok(()) => Err(why.into()),
-                Err(End::Failed(f)) => Err(format!("{why}. {}", f.message).into()),
-                Err(end) => Err(end),
+            .into());
+        }
+        let ready = hub::ready(self.copy.shell, self.account, title, body, branch)?;
+        hub::open(self.copy.shell, &ready).map(Sent::Opened)
+    }
+
+    /// The one way out once the note is there: brings the note to what is known now, however it
+    /// ended. A note that went away meanwhile is written again, and one that anything else changed
+    /// stays and is told of. Only what surely left nothing behind, or ended well, takes it away.
+    fn settle(&self, note: &Note, end: Result<Sent, End>) -> Result<Done, End> {
+        let mut failure = match end {
+            Ok(Sent::Opened(new)) => return Ok(self.opened(note, new)),
+            // Nothing of this publish is on GitHub, so nothing is to be noted of it.
+            Ok(Sent::Exists) => match self.notes.drop(note) {
+                Ok(()) => {
+                    let branch = self.plan.branch.clone();
+                    return Ok(Done::Exists { branch, pull: None });
+                }
+                Err(e) => Failure {
+                    message: format!("nothing was sent, and its note cannot be removed: {e}"),
+                    ..Failure::default()
+                },
             },
-            Err(End::Failed(_)) => Err(format!(
-                "{why}. The branch {branch} is in {FLOWS}, and nobody can say now whether it has one"
-            )
-            .into()),
-            Err(end) => Err(end),
+            Err(End::Failed(failure)) => *failure,
+            // It was too late for a cancel: the editor ends, and does not wait any longer.
+            Err(End::Cancelled) => Failure {
+                message: "it was stopped on its way to GitHub".into(),
+                fate: Fate::Unknown,
+                ..Failure::default()
+            },
+        };
+        let never = match failure.fate {
+            Fate::NotOpened => Some(Never::Unasked),
+            Fate::NoPull => Some(Never::Refused),
+            Fate::Unknown | Fate::Busy | Fate::Held => None,
+        };
+        if never.is_some() {
+            failure.fate = Fate::NoPull;
+        }
+        let said = Note {
+            never,
+            changed: failure.changed,
+            ..note.clone()
+        };
+        let noted = self.notes.keep(&said, Some(note));
+        failure.unnoted = noted.err().map(Unnoted::from);
+        failure.branch = Some(self.plan.branch.clone());
+        Err(failure.into())
+    }
+
+    /// GitHub opens what the branch has at that moment, so the note goes only when that is what was
+    /// reviewed.
+    fn opened(&self, note: &Note, new: hub::New) -> Done {
+        let Plan { commit, review, .. } = self.plan;
+        let contents = match new.head.filter(|c| is_revision(c)) {
+            Some(head) if head == *commit => Contents::Reviewed,
+            Some(_) => Contents::Other,
+            None => Contents::Unknown,
+        };
+        let stranger = new.account.as_ref() != Some(self.account);
+        let noted = if contents == Contents::Reviewed && !stranger {
+            // What was found is done with.
+            self.job.past.lock().unwrap().forget(review);
+            self.notes.drop(note).map_err(Unnoted::from)
+        } else {
+            let opened = Some(Opened {
+                pull: new.pull.number,
+                contents,
+                stranger,
+            });
+            let said = Note {
+                opened,
+                ..note.clone()
+            };
+            self.notes.keep(&said, Some(note)).map_err(Unnoted::from)
+        };
+        Done::Opened {
+            pull: new.pull,
+            contents,
+            stranger,
+            unnoted: noted.err(),
         }
     }
 
-    /// Removes the branch: ours, and at our commit still, which the lease makes sure of.
-    fn take_back(&self) -> Result<(), End> {
-        let Plan { branch, commit, .. } = &self.plan;
-        let said = self.copy.delete(branch, commit);
-        let gone = match &said {
-            Err(End::Cancelled) => return Err(End::Cancelled),
-            Ok(said) if said.ok() => true,
-            _ => matches!(self.copy.branch(branch), Ok(tip) if tip.as_deref() != Some(commit)),
-        };
-        if gone {
-            self.notes.drop(commit);
-            return Ok(());
-        }
-        Err(format!("The branch {branch} could not be removed, and is still in {FLOWS}").into())
+    /// Who said yes is who sends it, or it ends.
+    fn same_account(&self) -> Result<(), End> {
+        hub::same(&hub::account(self.copy.shell)?, self.account)
     }
 }

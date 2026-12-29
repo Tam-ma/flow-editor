@@ -2,8 +2,8 @@
 //! cancelled.
 
 use super::tools::{Finder, Need, Tool, Tools, ENVIRONMENT};
-use super::{Failure, PublishAuth};
-use crate::flows::HostError;
+use super::{Failure, Fate, PublishAuth};
+use crate::flows::{ErrorKind, HostError};
 use crate::runner::process::{Limits, Output, Process, Spec, LIMITS};
 use crate::runner::Files;
 use std::ffi::{OsStr, OsString};
@@ -31,7 +31,17 @@ impl<S: Into<String>> From<S> for End {
 
 impl From<HostError> for End {
     fn from(e: HostError) -> Self {
-        e.message.into()
+        let fate = match e.kind {
+            ErrorKind::Held => Fate::Held,
+            _ => Fate::default(),
+        };
+        let message = e.message;
+        Failure {
+            message,
+            fate,
+            ..Failure::default()
+        }
+        .into()
     }
 }
 
@@ -82,6 +92,11 @@ impl Stop {
         self.0.lock().unwrap().asked
     }
 
+    /// Whether it cannot be stopped any more, for something may be sent.
+    pub fn is_late(&self) -> bool {
+        self.0.lock().unwrap().late
+    }
+
     /// From here on it cannot be stopped; refused when it was already.
     pub fn too_late(&self) -> Result<(), End> {
         let mut now = self.0.lock().unwrap();
@@ -90,18 +105,6 @@ impl Stop {
         }
         now.late = true;
         Ok(())
-    }
-
-    /// From here on it can be stopped again: the person is asked once more.
-    pub fn early(&self) {
-        self.0.lock().unwrap().late = false;
-    }
-
-    /// It was stopped, and what it made is to be removed.
-    pub fn clean_up(&self) {
-        let mut now = self.0.lock().unwrap();
-        now.late = true;
-        now.asked = now.over;
     }
 }
 
@@ -113,15 +116,21 @@ pub struct Said {
     pub out: String,
     /// The last lines it wrote for a person.
     pub err: Vec<String>,
+    /// Why it is not known to have read all that it was given on stdin, when it is not.
+    pub unread: Option<String>,
 }
 
 impl Said {
+    /// It ended well, with all it was given: what it says after a part of that is of the part only.
     pub fn ok(&self) -> bool {
-        self.code == Some(0)
+        self.code == Some(0) && self.unread.is_none()
     }
 
     /// The line that says why it failed.
     pub fn why(&self) -> String {
+        if let (Some(0), Some(unread)) = (self.code, &self.unread) {
+            return format!("it did not read all that it was given ({unread})");
+        }
         let said = |start: &[&str]| {
             self.err
                 .iter()
@@ -134,7 +143,7 @@ impl Said {
 }
 
 /// The lines kept of what a program writes for a person.
-const KEPT: usize = 60;
+pub const KEPT: usize = 60;
 
 const PROGRAM: Limits = Limits {
     // The answer of an API is one line.
@@ -165,8 +174,8 @@ pub struct Run<'a> {
     pub line: &'a dyn Fn(&str),
     /// How much it may write, in bytes: for a person or a program.
     pub most: usize,
-    /// A file that it reads on stdin.
-    pub input: Option<&'a Path>,
+    /// What it reads on stdin. It is in no file.
+    pub input: Option<&'a [u8]>,
 }
 
 impl Default for Run<'_> {
@@ -271,7 +280,7 @@ impl Shell {
                 .collect(),
             dir: run.dir.to_owned(),
             env,
-            input: run.input.map(Path::to_owned),
+            input: run.input.map(<[u8]>::to_vec),
         };
         let process = {
             // Held until the process is there to be stopped.
@@ -340,11 +349,15 @@ impl Shell {
                     }
                     Output::Exit { code } => {
                         said.code = code;
+                        said.unread = process.input_taken().err().map(|e| e.to_string());
                         return Ok(said);
                     }
                     Output::Cut { .. } | Output::Note { .. } => {
                         process.stop();
-                        return Err(format!("{name} wrote more than was expected").into());
+                        return Err(format!(
+                            "{name} wrote more than was expected, or not all of it could be read"
+                        )
+                        .into());
                     }
                 }
             }
@@ -503,6 +516,16 @@ impl Shell {
 
     /// Asks GitHub as the person who is signed in to `gh`. The app never sees the token.
     pub fn gh(&self, args: &[&str], at_most: Duration) -> Result<Said, End> {
+        self.gh_with(args, None, at_most)
+    }
+
+    /// The same, with what it reads on its standard input.
+    pub fn gh_with(
+        &self,
+        args: &[&str],
+        input: Option<&[u8]>,
+        at_most: Duration,
+    ) -> Result<Said, End> {
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
         let env = vec![
             pair("GH_PROMPT_DISABLED", "1"),
@@ -516,28 +539,37 @@ impl Shell {
                 dir: &self.files.dir,
                 env,
                 at_most,
+                input,
                 ..Run::default()
             },
         )
     }
 }
 
-/// A text without what may be a sign-in in its addresses: what stands before the `@`, and what
-/// comes after a `?`.
+/// A text without what may be a sign-in in its addresses: what stands before the `@` of the host,
+/// and what comes after a `?` or a `#`. Nothing is left of one that may end its host either way.
 pub fn hidden(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(at) = rest.find("://") {
         let (before, after) = rest.split_at(at + 3);
         out.push_str(before);
-        let host = after
-            .find(|c: char| c == '/' || c.is_whitespace() || c == '\'' || c == '"')
+        let word = after
+            .find(|c: char| c.is_whitespace() || c == '\'' || c == '"')
             .unwrap_or(after.len());
+        let host = after[..word].find(['/', '?', '#']).unwrap_or(word);
+        let more = &after[host..word];
+        if !more.starts_with('/') && more.contains('@') {
+            // The host, or a part of a sign-in that has a `?` or `#` in it: nobody can say.
+            out.push('…');
+            rest = &after[word..];
+            continue;
+        }
         rest = after[..host].rfind('@').map_or(after, |i| &after[i + 1..]);
         let end = rest
             .find(|c: char| c.is_whitespace() || "'\"<>".contains(c))
             .unwrap_or(rest.len());
-        if let Some(q) = rest[..end].find('?') {
+        if let Some(q) = rest[..end].find(['?', '#']) {
             out.push_str(&rest[..=q]);
             out.push('…');
             rest = &rest[end..];
@@ -564,9 +596,46 @@ mod tests {
                 "at https://c.d/e?key=x&y, then https://f@g/h",
                 "at https://c.d/e?… then https://g/h",
             ),
+            // An address without a path: its host ends where the rest begins.
+            ("https://c.d?key=private", "https://c.d?…"),
+            ("https://c.d#token=private", "https://c.d#…"),
+            ("https://c.d/e#token=x?y@z end", "https://c.d/e#… end"),
+            ("https://user:pw@c.d", "https://c.d"),
+            ("https://user:pw@c.d?key=x", "https://c.d?…"),
+            ("https://user:pw@c.d#key=x", "https://c.d#…"),
+            // With an `@` after that, what stands before it may be a host or a part of a sign-in.
+            (
+                "https://example.invalid?email=a@b.invalid&key=private",
+                "https://…",
+            ),
+            ("https://c.d#for=a@b&token=private", "https://…"),
+            ("https://token?x@c.d/e", "https://…"),
+            ("https://user:1234#x@c.d/e", "https://…"),
+            ("https://user:p?a<b@c.d/e", "https://…"),
+            ("https://user:p@q?r@c.d/e", "https://…"),
+            (
+                "https://a.b?x=c@d, 'https://e:f@g.h#i' https://j.k/l https://m@n.o?p",
+                "https://… 'https://g.h#…' https://j.k/l https://n.o?…",
+            ),
         ] {
             assert_eq!(hidden(text), want);
         }
+    }
+
+    #[test]
+    fn a_program_that_read_only_a_part_did_not_end_well() {
+        let mut said = Said {
+            code: Some(0),
+            ..Said::default()
+        };
+        assert!(said.ok());
+        said.unread = Some("broken pipe".into());
+        assert!(!said.ok());
+        assert!(said.why().contains("did not read all"), "{}", said.why());
+        // One that failed says itself why.
+        said.code = Some(1);
+        said.err = vec!["gh: Validation Failed (HTTP 422)".into()];
+        assert_eq!(said.why(), said.err[0]);
     }
 
     #[test]
@@ -574,15 +643,8 @@ mod tests {
         let stop = Stop::default();
         assert!(stop.too_late().is_ok());
         assert!(!stop.ask() && !stop.asked());
-        // Until the person is asked once more.
-        stop.early();
-        assert!(stop.ask() && stop.asked());
-        stop.clean_up();
-        assert!(!stop.asked() && !stop.ask());
         // The end of the editor is the end of it all.
         stop.abort();
-        assert!(stop.asked());
-        stop.clean_up();
         assert!(stop.asked());
         let stop = Stop::default();
         assert!(stop.ask());

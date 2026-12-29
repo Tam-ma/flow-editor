@@ -9,7 +9,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -57,7 +57,8 @@ pub struct Limits {
     pub total: u64,
     /// How long an aborted program has to end by itself.
     pub grace: Duration,
-    /// How long an order may take to be written. Longer is a program that does not read them.
+    /// How long an order may take to be written, or the rest of the input once the program has
+    /// ended. Longer is a program that does not read them.
     pub order: Duration,
     /// How long one that was stopped may take to be gone.
     pub end: Duration,
@@ -88,8 +89,9 @@ pub struct Spec {
     pub dir: PathBuf,
     /// Besides [`ENVIRONMENT`].
     pub env: Vec<(OsString, OsString)>,
-    /// A file that it reads on stdin, to its end. Such a program takes no orders.
-    pub input: Option<PathBuf>,
+    /// What it reads on stdin, to its end. Such a program takes no orders, and an exit code of 0
+    /// does not say that it read all of it: [`Process::input_taken`] does.
+    pub input: Option<Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -178,6 +180,8 @@ pub struct Process {
     /// It was stopped by the host, so its exit code says nothing.
     stopped: Arc<AtomicBool>,
     orders: SyncSender<(String, SyncSender<io::Result<()>>)>,
+    /// How the writing of its input ended; none when it was given none.
+    input: Option<Mutex<Receiver<io::Result<()>>>>,
 }
 
 impl Process {
@@ -188,10 +192,6 @@ impl Process {
         limits: Limits,
         keep: impl FnOnce(u32) -> K,
     ) -> io::Result<Process> {
-        let stdin = match &spec.input {
-            Some(file) => std::fs::File::open(file)?.into(),
-            None => Stdio::piped(),
-        };
         let mut command = Command::new(&spec.program);
         command
             .args(&spec.args)
@@ -203,7 +203,7 @@ impl Process {
                     .filter_map(|name| Some((name, std::env::var_os(name)?))),
             )
             .envs(spec.env)
-            .stdin(stdin)
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let (mut child, tree) = tree::spawn(&mut command)?;
@@ -223,8 +223,20 @@ impl Process {
         let stopped = Arc::new(AtomicBool::new(false));
         let (orders, ordered) = sync_channel::<(String, SyncSender<io::Result<()>>)>(64);
 
+        let (wrote, input) = sync_channel(1);
+        let input = spec.input.is_some().then(|| Mutex::new(input));
         // A program that does not read its stdin holds up this thread, not the page.
         std::thread::spawn(move || {
+            if let Some(input) = spec.input {
+                let Some(mut stdin) = stdin else {
+                    return;
+                };
+                let written = stdin.write_all(&input).and_then(|()| stdin.flush());
+                // Its end is a part of it: the program reads up to there.
+                drop(stdin);
+                let _ = wrote.send(written);
+                return;
+            }
             let Some(stdin) = &mut stdin else {
                 return;
             };
@@ -266,7 +278,12 @@ impl Process {
                 let status = tree.wait(&mut child);
                 drop(keep);
                 over.set();
-                finish_reading(&readers, &queue);
+                if !finish_reading(&readers, &queue) {
+                    queue.push(Output::Note {
+                        text: "what the runner wrote did not end with it, so a part may be missing"
+                            .into(),
+                    });
+                }
                 let code = match status {
                     Ok(s) if !stopped.load(Ordering::SeqCst) => s.code(),
                     _ => None,
@@ -280,6 +297,7 @@ impl Process {
             over,
             stopped,
             orders,
+            input,
         })
     }
 
@@ -290,6 +308,20 @@ impl Process {
 
     pub fn is_over(&self) -> bool {
         self.over.wait(Duration::ZERO)
+    }
+
+    /// Whether all of its input was written and closed. It is asked once, after the program has
+    /// ended, and waits for the answer: the end of the program may be known before it. An error is
+    /// a program that did not take all of it, whatever its exit code says.
+    pub fn input_taken(&self) -> io::Result<()> {
+        let Some(input) = &self.input else {
+            return Ok(());
+        };
+        let at_most = self.queue.limits.order;
+        match input.lock().unwrap().recv_timeout(at_most) {
+            Ok(written) => written,
+            Err(_) => Err(io::Error::other("nobody can say how much of it was read")),
+        }
     }
 
     /// Writes one line to the program's stdin, after those before it. Done once it is written.
@@ -340,8 +372,8 @@ impl Drop for Process {
 /// process that left the tree can hold it.
 const SILENCE: Duration = Duration::from_secs(2);
 
-/// Waits until the readers have passed on all there is.
-fn finish_reading(readers: &[std::thread::JoinHandle<()>], queue: &Queue) {
+/// Waits until the readers have passed on all there is, and says whether they have.
+fn finish_reading(readers: &[std::thread::JoinHandle<()>], queue: &Queue) -> bool {
     let mut silent = Duration::ZERO;
     let pause = Duration::from_millis(20);
     while readers.iter().any(|r| !r.is_finished()) && silent < SILENCE {
@@ -354,6 +386,7 @@ fn finish_reading(readers: &[std::thread::JoinHandle<()>], queue: &Queue) {
             silent + pause
         };
     }
+    readers.iter().all(|r| r.is_finished())
 }
 
 /// Passes on each line, or that one was too long. Calls `flood` once it is too much in all.
@@ -392,7 +425,13 @@ fn read_lines(
                 (part.len() + usize::from(end.is_some()), end.is_some())
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => break,
+            Err(e) => {
+                // What came so far may be taken for all of it.
+                queue.push(Output::Note {
+                    text: format!("the rest of what the runner wrote could not be read: {e}"),
+                });
+                break;
+            }
         };
         from.consume(used);
         if !flooded && !queue.count(used as u64) {
@@ -499,6 +538,20 @@ pub mod tests {
                 }
                 std::process::exit(0);
             }
+            #[cfg(unix)]
+            "left" => {
+                use std::os::unix::process::CommandExt;
+                // It has the output, and is in no group that ends with this one.
+                #[allow(clippy::zombie_processes)]
+                let child = Command::new("sleep")
+                    .arg("60")
+                    .process_group(0)
+                    .spawn()
+                    .unwrap();
+                fs::write(&file, child.id().to_string()).unwrap();
+                say("\nfine");
+                std::process::exit(0);
+            }
             "environment" => {
                 say("");
                 for (name, _) in std::env::vars_os() {
@@ -515,6 +568,15 @@ pub mod tests {
                 }
                 say("\nready");
                 std::thread::sleep(Duration::from_secs(60));
+            }
+            "part" | "whole" => {
+                let mut start = [0; 100];
+                io::stdin().read_exact(&mut start).unwrap();
+                if what == "whole" {
+                    io::copy(&mut io::stdin(), &mut io::sink()).unwrap();
+                }
+                say("\nfine");
+                std::process::exit(0);
             }
             "echo" => {
                 say("\nready");
@@ -598,6 +660,25 @@ pub mod tests {
     }
 
     #[test]
+    fn an_exit_code_of_0_does_not_hide_that_the_input_was_not_read() {
+        // The end of the program and that of the writing come in any order.
+        for _ in 0..10 {
+            for (what, taken) in [("part", false), ("whole", true)] {
+                let mut spec = spec(what, Path::new(""));
+                // More than any pipe holds.
+                spec.input = Some(vec![b'x'; 1024 * 1024]);
+                let p = Process::start(spec, LIMITS, |_| ()).unwrap();
+                assert_eq!(rest(&p), [line("fine"), Output::Exit { code: Some(0) }]);
+                assert_eq!(p.input_taken().is_ok(), taken, "{what}");
+            }
+        }
+        // One that is given nothing leaves nothing.
+        let p = Process::start(spec("say", Path::new("")), LIMITS, |_| ()).unwrap();
+        rest(&p);
+        assert!(p.input_taken().is_ok());
+    }
+
+    #[test]
     fn stopping_it_stops_what_it_started() {
         let file = scratch("tree");
         let p = Process::start(spec("tree", &file), LIMITS, |_| ()).unwrap();
@@ -626,6 +707,33 @@ pub mod tests {
         assert_eq!(rest(&p).last(), Some(&Output::Exit { code: Some(0) }));
         assert!(!still_beats(&file));
         let _ = fs::remove_file(&file);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn says_when_the_output_did_not_end() {
+        /// It is ended with the test, however that ends.
+        struct Left(PathBuf);
+        impl Drop for Left {
+            fn drop(&mut self) {
+                let pid = fs::read_to_string(&self.0)
+                    .ok()
+                    .and_then(|t| t.parse().ok());
+                if let Some(pid) = pid {
+                    // SAFETY: only sends a signal, to what this test started.
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                }
+                let _ = fs::remove_file(&self.0);
+            }
+        }
+        let left = Left(scratch("left"));
+        let p = Process::start(spec("left", &left.0), LIMITS, |_| ()).unwrap();
+        let all = rest(&p);
+        assert!(all.contains(&line("fine")), "{all:?}");
+        let [.., Output::Note { text }, Output::Exit { .. }] = &all[..] else {
+            panic!("{all:?}");
+        };
+        assert!(text.contains("did not end"), "{text}");
     }
 
     #[test]
@@ -720,6 +828,29 @@ pub mod tests {
                 Output::Exit { code: Some(0) }
             ]
         );
+    }
+
+    #[test]
+    fn what_cannot_be_read_to_its_end_is_not_taken_for_all_of_it() {
+        struct Breaks(&'static [u8]);
+        impl Read for Breaks {
+            fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
+                match self.0.read(to)? {
+                    0 => Err(io::Error::other("made up")),
+                    n => Ok(n),
+                }
+            }
+        }
+        let queue = Queue {
+            waiting: Mutex::default(),
+            changed: Condvar::new(),
+            limits: LIMITS,
+        };
+        let from = BufReader::new(Breaks(b"whole\nhal"));
+        read_lines(from, &queue, |text| Output::Line { text }, || ());
+        let all = queue.take(Duration::ZERO);
+        assert_eq!(all[0], line("whole"));
+        assert!(all.iter().any(|o| matches!(o, Output::Note { .. })));
     }
 
     #[test]

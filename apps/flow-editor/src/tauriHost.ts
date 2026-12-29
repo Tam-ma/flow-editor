@@ -25,14 +25,15 @@ import {
   type HostErrorKind,
   type ImportedFile,
   type Listing,
-  type MergeOrder,
   type Mode,
   type OpenedFile,
+  type OpenPoint,
   type Panels,
   type PublishHost,
   type PublishInfo,
-  type PublishMerge,
-  type PublishPlan,
+  type PublishNote,
+  type PublishNotes,
+  type PublishPage,
   type PublishRequest,
   type PublishState,
   type Release,
@@ -105,27 +106,28 @@ const release: ReleaseHost = {
 /** Publishing, which the host does step by step (src-tauri/src/publish). */
 const publisher: PublishHost = {
   info: () => call<PublishInfo>("publish_info"),
-  start: (checkout: string, request: PublishRequest) =>
-    call<number>("publish_start", { checkout, request }),
-  read: (job: number) => call<PublishState>("publish_read", { job }),
-  confirm: (job: number, ask: number, answers: ReviewAnswers) =>
+  start: async (job: string, checkout: string, request: PublishRequest) => {
+    // Of this page: a start that the host takes up only after the page is gone is refused by it.
+    const turn = await call<number>("publish_turn");
+    await call<void>("publish_start", { job, turn, checkout, request });
+  },
+  read: (job: string) => call<PublishState>("publish_read", { job }),
+  confirm: (job: string, ask: number, answers: ReviewAnswers) =>
     call<void>("publish_confirm", { job, ask, answers }),
   agents: () => call<ReviewAgent[]>("publish_agents"),
-  review: (job: number, ask: number, agent: string) =>
+  review: (job: string, ask: number, agent: string) =>
     call<void>("publish_review", { job, ask, agent }),
-  merges: () => call<PublishMerge[]>("publish_merges"),
-  tellMerge: (pull: number, how: MergeOrder) =>
-    call<string | null>("publish_tell_merge", { pull, how }),
-  cancel: (job: number) => call<void>("publish_cancel", { job }),
-  unfinished: () => call<PublishPlan[]>("publish_unfinished"),
-  finish: (commit: string, how: "open" | "remove") =>
-    call<number>("publish_finish", { commit, how }),
+  cancel: (job: string) => call<void>("publish_cancel", { job }),
+  openPoints: () => call<OpenPoint[]>("publish_open_points"),
+  unfinished: () => call<PublishNotes>("publish_unfinished"),
+  earlier: () => call<PublishNote[]>("publish_earlier"),
+  forget: (place: PublishNote["place"], name: string, mark: string) =>
+    call<void>("publish_forget", { place, name, mark }),
   progress: (folder: string, id: string, version: string, file: string) =>
     call<unknown>("publish_progress", { folder, id, version, file }),
   deploy: (commit: string, have: string | null) =>
     call<DeployAnswer>("publish_deploy", { commit, have }),
-  open: (what: "pull" | "run" | "pulls", number: number) =>
-    call<void>("publish_open", { what, number }),
+  open: (...[what, which]: PublishPage) => call<void>("publish_open", { page: { [what]: which } }),
 };
 
 /** Raw status returned by Rust `github_status` (never includes tokens). */

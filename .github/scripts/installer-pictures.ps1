@@ -107,7 +107,8 @@ try {
   # or uninstaller window, and nothing installed.
   Get-Process tamma-flow-editor -ErrorAction SilentlyContinue | Stop-Process -Force
   Get-Process | Where-Object { $_.MainWindowTitle -like '*Tamma Flow Editor*' } | Stop-Process -Force -ErrorAction SilentlyContinue
-  Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue
+  # One that ends between the two commands is an error that SilentlyContinue does not catch.
+  try { Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue } catch { }
   $left = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor\uninstall.exe'
   if (Test-Path $left) {
     Start-Process $left -ArgumentList '/S', '/DELETEAPPDATA' -Wait

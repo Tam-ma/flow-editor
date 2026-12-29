@@ -162,8 +162,8 @@ impl Bench<'_> {
         Ok(out)
     }
 
-    /// Whether the check on main can look at the name of the branch too.
-    fn takes_branch(&self) -> bool {
+    /// Whether the check on main can look at the name of the branch too, as it says itself.
+    fn takes_branch(&self) -> Result<bool, End> {
         let script = self.copy.dir.join("tools/check.py");
         let args = [script.as_os_str(), OsStr::new("--help")];
         let run = Run {
@@ -173,8 +173,11 @@ impl Bench<'_> {
         };
         let said = self
             .shell
-            .run(self.shell.tools.get(Need::Python), &args, &run);
-        said.is_ok_and(|s| s.ok() && s.out.contains("--branch"))
+            .run(self.shell.tools.get(Need::Python), &args, &run)?;
+        if !said.ok() {
+            return Err(format!("the check does not say what it can do: {}", said.why()).into());
+        }
+        Ok(said.out.contains("--branch"))
     }
 
     /// The newest version of each flow that main has before the one that is chosen: its path and
@@ -183,7 +186,7 @@ impl Bench<'_> {
         let mut out = vec![];
         for f in self.flows {
             let c = &f.chosen;
-            let before = self.copy.around(base, &c.file)?.0;
+            let before = self.copy.before(base, &c.file)?;
             out.push(match before {
                 None => None,
                 Some(path) => {
@@ -211,7 +214,7 @@ impl Bench<'_> {
                 format!("{source}={}", p.copy.dir.display()),
             ]);
         }
-        if self.takes_branch() {
+        if self.takes_branch()? {
             args.push(format!("--branch={}", self.branch));
         }
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
@@ -279,14 +282,26 @@ impl Bench<'_> {
             .filter(|f| f.state == "new")
             .map(|f| (&*f.path, f.sha256.to_lowercase()))
             .collect();
-        // The commits fetched here, and no others.
-        let elsewhere = report.checks.iter().find(|p| {
-            let at = products.get(&*p.source).map(|own| match &*p.product {
-                "released" => &own.released,
-                _ => &own.main,
-            });
-            at != Some(&p.commit)
-        });
+        // Each product at the commits fetched here, and at no others. One that is released as its
+        // `main` is now is checked once, as `main`.
+        let mut want = vec![];
+        for (source, own) in &products {
+            if own.released != own.main {
+                want.push((*source, "released", &*own.released));
+            }
+            want.push((*source, "main", &*own.main));
+        }
+        let told = |source: &str, product: &str| {
+            let mut all = report.checks.iter();
+            all.any(|p| p.source == source && p.product == product)
+        };
+        let missing = want
+            .iter()
+            .any(|(source, product, _)| !told(source, product));
+        let elsewhere = report
+            .checks
+            .iter()
+            .find(|p| !want.contains(&(&*p.source, &*p.product, &*p.commit)));
         let why = if !report.problems.is_empty() {
             let n = report.problems.len();
             format!(
@@ -295,10 +310,12 @@ impl Bench<'_> {
             )
         } else if let Some(p) = bad("failed") {
             format!("the checks of {} at {} failed", p.repository, p.product)
-        } else if c.partial || bad("not_run").is_some() {
+        } else if c.partial || missing || report.checks.iter().any(|p| p.status != "passed") {
             "the check did not run everything, so it does not count".into()
         } else if !c.ok || !said.ok() {
             "the check failed".into()
+        } else if report.checks.len() != want.len() {
+            "the check tells of more than what was fetched for it".into()
         } else if let Some(p) = elsewhere {
             format!(
                 "the check used another commit of {} than the one fetched",

@@ -1,4 +1,5 @@
 import { failure, HostError } from "../host.ts";
+import type { OpenPoint } from "../publish/host.ts";
 
 /** A newer version, as its release says. */
 export interface Release {
@@ -32,7 +33,7 @@ export interface ReleaseHost {
   download(progress: (percent: number | null) => void): Promise<void>;
   /**
    * The host holds its work for a restart: refused, as a {@link HostError} of kind `busy`, while
-   * a run, a publish or a merge is under way (its message says what); from then on none starts.
+   * a run or a publish is under way (its message says what); from then on none starts.
    * Its token is what {@link restart} and {@link unreserve} are asked with.
    */
   reserve(): Promise<string>;
@@ -114,7 +115,21 @@ export interface Page {
   work(): Work;
   /** Stops editing and new operations at once; gives what lets them go on again. */
   freeze(): () => void;
+  /** What must still be fixed, which nobody remembers after a restart. */
+  open?(): Promise<OpenPoint[]>;
+  /**
+   * Tells the person of these, or that nobody can say which there are; whether the restart goes on
+   * all the same.
+   */
+  leave?(points: OpenPoint[] | null): Promise<boolean>;
 }
+
+/** How long the points may take to be read, before a restart goes on without them. */
+export const POINTS_MS = 5_000;
+
+/** Each point by all it says; one name for all of them when they can't be read. */
+const named = (open: OpenPoint[] | null): string[] =>
+  open ? open.map((p) => JSON.stringify([p.file, p.place, p.message])) : ["unread"];
 
 const list = (names: string[]) =>
   names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
@@ -184,7 +199,7 @@ const REAL: Clock = {
  * would lose. Then it waits, says why, and restarts once that work is done.
  *
  * A restart is one move with the host: the page's work is read as it is; the host holds its own
- * (no run, publish or merge starts from then on); the page is frozen and read once more; and only
+ * (no run or publish starts from then on); the page is frozen and read once more; and only
  * then is the host told, with its token, that nothing is unsaved.
  */
 export class Updates {
@@ -203,8 +218,14 @@ export class Updates {
   private behind = false;
   /** A restart is being asked of the host. */
   private asking = false;
+  /** What the person was told is forgotten, and said yes to: a restart that waits asks once. */
+  private agreed = new Set<string>();
   /** Bumped when a waiting restart is cancelled or stopped, so in-flight calls drop cleanly. */
   private restartSeq = 0;
+  /** The token of a hold that the host has not confirmed to have let go of. */
+  private unreleased: string | null = null;
+  /** Who waits for the host's answer to that. */
+  private readonly releasing = new Set<() => void>();
   /** Unfreezes the page if the model is stopped while frozen. */
   private unfreezePage: (() => void) | null = null;
 
@@ -344,6 +365,8 @@ export class Updates {
     const same = key(work) === key(this.work);
     this.work = work;
     if (same) return;
+    // It may be a run or a publish that starts, which the host would refuse.
+    void this.release();
     if (this.state.kind === "waiting") void this.restart();
   }
 
@@ -351,6 +374,27 @@ export class Updates {
     const { state } = this;
     if (state.kind !== "waiting" || why.join() !== state.why.join())
       this.set({ kind: "waiting", release, why });
+  }
+
+  /**
+   * Has the host let go of its hold, once. The token is kept until the host says that it did: without
+   * it no run or publish would start again. So it is asked again before the next hold, when the
+   * person goes back, and with other work; what is let go of twice is no other hold. It waits for an
+   * answer to any of these, for one may be lost.
+   */
+  private release(token = this.unreleased): Promise<void> {
+    if (token === null) return Promise.resolve();
+    this.unreleased = token;
+    const answered = new Promise<void>((done) => this.releasing.add(done));
+    const done = () => {
+      for (const goOn of this.releasing) goOn();
+      this.releasing.clear();
+    };
+    this.host.unreserve(token).then(() => {
+      if (this.unreleased === token) this.unreleased = null;
+      done();
+    }, done);
+    return answered;
   }
 
   /** The host is busy: it says so, and asks again in a while. */
@@ -371,9 +415,28 @@ export class Updates {
     }
   }
 
+  /** What must still be fixed; null when that can't be read, or no answer comes in time. */
+  private open(): Promise<OpenPoint[] | null> {
+    return new Promise((done) => {
+      const stop = this.clock.later(POINTS_MS, () => done(null));
+      const look = async () => (await this.pageOf.open?.()) ?? [];
+      look()
+        .then(done, () => done(null))
+        .finally(stop);
+    });
+  }
+
+  /** Whether the person was not told yet of any of these. */
+  private isNew(open: OpenPoint[] | null): boolean {
+    return named(open).some((point) => !this.agreed.has(point));
+  }
+
   private async restarting(): Promise<void> {
     const seq = this.restartSeq;
     let attempts = 0;
+    /** What the last reading said that the person was not told of yet. */
+    let late: { open: OpenPoint[] | null } | null = null;
+    if (this.state.kind === "ready") this.agreed.clear();
     while (true) {
       const { state } = this;
       if (state.kind !== "ready" && state.kind !== "waiting") return;
@@ -383,9 +446,26 @@ export class Updates {
       // The page as it is now: what it says needs no word with the host.
       const why = whyNot(this.pageOf.work());
       if (why.length) return this.wait(release, why);
+      // Read once more, that could be gone, and come again with the next hold: for ever.
+      const open = late ? late.open : await this.open();
+      late = null;
+      if (seq !== this.restartSeq) return;
+      if (this.isNew(open)) {
+        const goes = (await this.pageOf.leave?.(open)) ?? true;
+        if (seq !== this.restartSeq) return;
+        if (!goes) {
+          void this.release();
+          return this.set({ kind: "ready", release: this.ready ?? release });
+        }
+        for (const point of named(open)) this.agreed.add(point);
+      }
+      await this.release();
+      if (seq !== this.restartSeq) return;
       let token: string;
       try {
         token = await this.host.reserve();
+        // The host has one hold at a time, so the one before is gone.
+        this.unreleased = null;
       } catch (e) {
         if (seq !== this.restartSeq) return;
         if (e instanceof HostError && e.kind === "busy") return this.busy(release, e);
@@ -393,8 +473,16 @@ export class Updates {
         return;
       }
       if (seq !== this.restartSeq) {
-        await this.host.unreserve(token).catch(() => {});
+        await this.release(token);
         return;
+      }
+      // No publish goes on any more, so nothing more is found. What was, up to here, is said first.
+      const last = await this.open();
+      if (this.isNew(last)) late = { open: last };
+      if (late || seq !== this.restartSeq) {
+        await this.release(token);
+        if (seq !== this.restartSeq) return;
+        continue;
       }
       // No run or publish starts now. Nothing more is typed or done in the page either, and what
       // it has is read once more: a box left as it froze may have written into a flow.
@@ -407,7 +495,7 @@ export class Updates {
       const still = whyNot(this.pageOf.work());
       if (still.length) {
         releasePage();
-        await this.host.unreserve(token).catch(() => {});
+        await this.release(token);
         if (seq !== this.restartSeq) return;
         const latestRelease = this.ready ?? release;
         const now = whyNot(this.pageOf.work());
@@ -428,6 +516,8 @@ export class Updates {
         await this.host.restart(token, true);
       } catch (e) {
         releasePage();
+        // It may never have reached the host, which lets go by itself otherwise.
+        void this.release(token);
         this.schedule();
         if (e instanceof HostError && e.kind === "busy") return this.busy(latestRelease, e);
         this.set({
@@ -447,6 +537,7 @@ export class Updates {
     this.restartSeq++;
     this.stopRetry?.();
     this.stopRetry = null;
+    void this.release();
     this.set({ kind: "ready", release: this.state.release });
   }
 

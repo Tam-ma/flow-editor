@@ -5,14 +5,52 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(unix)]
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use tamma_flow_editor_lib::flows::HostError;
 use tamma_flow_editor_lib::publish::{
     review::Answers,
     tools::{Finder, Need, Tool},
-    Chosen, Plan, Publisher, Request, Setup, State, Target,
+    Chosen, Left, Plan, Publisher, Request, Setup, State, Target,
 };
+
+/// Starts a publish under a number of its own, as the window makes one, and gives that.
+pub fn starts(
+    publisher: &Publisher,
+    setup: Setup,
+    request: Request,
+) -> Result<&'static str, HostError> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id: &str = Box::leak(NEXT.fetch_add(1, Ordering::Relaxed).to_string().into());
+    let turn = publisher.turn();
+    publisher.start(id, turn, setup, request).map(|()| id)
+}
+
+/// What `work` gives, which it has to within a time: what waits for a pipe waits for good.
+pub fn soon<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tell.send(work()));
+    told.recv_timeout(Duration::from_secs(20)).unwrap()
+}
+
+/// The note of a publish that says this, as the app writes it.
+pub fn summed(kept: Value) -> Value {
+    json!({ "format": 1, "sha256": sha256(kept.to_string().as_bytes()), "kept": kept })
+}
+
+pub fn sha256(text: &[u8]) -> String {
+    use sha2::Digest;
+    let hash = sha2::Sha256::digest(text);
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(unix)]
+pub fn pipe(at: &Path) {
+    let made = Command::new("mkfifo").arg(at).status();
+    assert!(made.unwrap().success());
+}
 
 pub struct World {
     pub dir: PathBuf,
@@ -23,7 +61,11 @@ pub struct World {
 impl Drop for World {
     fn drop(&mut self) {
         self.publisher.stop(Duration::from_secs(10));
+        let forbidden = fs::read_to_string(self.gh("forbidden"));
         let _ = fs::remove_dir_all(&self.dir);
+        if !std::thread::panicking() {
+            assert!(forbidden.is_err(), "{forbidden:?}");
+        }
     }
 }
 
@@ -39,6 +81,7 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
         .args(args)
         .current_dir(dir)
         .env_remove("XDG_CONFIG_HOME")
+        .env("BY_THE_TEST", "1")
         .output()
         .unwrap();
     assert!(
@@ -113,8 +156,27 @@ pub fn hook_ran() -> bool {
         .exists()
 }
 
+/// What GitHub refuses and notes when it is not a test that does it: all but a new branch.
+const REFUSES: &str = r#"[ -n "$BY_THE_TEST" ] && exit 0
+case "$1 $2" in "refs/heads/flow/"*" 0000000000000000000000000000000000000000") exit 0 ;; esac
+echo "git: $*" >> ../../../gh/forbidden
+exit 1"#;
+
 pub const BRANCH: &str = "flow/lite-sample-pack-1.1.0";
 pub const FILE: &str = "lite/sample-pack/1.1.0.json";
+
+/// Every note that a window shows, those of earlier versions last.
+pub trait Unfinished {
+    fn unfinished(&self) -> Vec<Left>;
+}
+
+impl Unfinished for Publisher {
+    fn unfinished(&self) -> Vec<Left> {
+        let mut all = self.listed().notes;
+        all.extend(self.earlier().unwrap());
+        all
+    }
+}
 
 impl World {
     /// The flows repository with one published pack, its checkout with the next version of it,
@@ -183,6 +245,7 @@ impl World {
         for repo in ["flows.git", "tamma-brain.git"] {
             git(&hub, &["clone", "-q", "--bare", "../../seed", repo]);
         }
+        w.hook("update", REFUSES);
         git(&w.dir, &["clone", "-q", "--bare", "seed", "elsewhere.git"]);
         let from = hub.join("flows.git");
         git(&w.dir, &["clone", "-q", from.to_str().unwrap(), "checkout"]);
@@ -199,6 +262,8 @@ impl World {
         w.put("checkout", "staged.txt", "staged");
         git(&checkout, &["add", "staged.txt"]);
         w.put("checkout", ".gitignore", ".flow-editor/\nchanged\n");
+        // Nothing is published without a place for its note.
+        w.noted(&w.publisher);
         w
     }
 
@@ -252,16 +317,23 @@ impl World {
         .collect()
     }
 
+    /// A stand-in of this folder. Python leaves nothing beside it.
+    fn stand_in(&self, name: &str) -> Tool {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("publish");
+        let mut tool = self.python.clone();
+        tool.first
+            .extend(["-B".into(), folder.join(name).into(), self.gh("").into()]);
+        tool
+    }
+
     pub fn setup(&self) -> Setup {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/publish/fake_gh.py");
-        let mut gh = self.python.clone();
-        gh.first.extend([script.into(), self.gh("").into()]);
+        let gh = self.stand_in("fake_gh.py");
         let mut finder = Finder::system();
         let agent = |kind: &str| {
-            let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/publish/fake_agent.py");
-            let mut tool = self.python.clone();
-            tool.first
-                .extend([script.into(), self.gh("").into(), kind.into()]);
+            let mut tool = self.stand_in("fake_agent.py");
+            tool.first.push(kind.into());
             tool
         };
         finder.given = HashMap::from([
@@ -283,6 +355,18 @@ impl World {
         }
     }
 
+    /// The same, with every call of git over the network noted as well.
+    pub fn watched(&self) -> Setup {
+        let mut setup = self.setup();
+        let real = Finder::system()
+            .find(&[Need::Git], &|_, _| Some("git version 2.50.0".into()))
+            .unwrap();
+        let mut git = self.stand_in("fake_git.py");
+        git.first.push(real.get(Need::Git).program.clone().into());
+        setup.finder.given.insert(Need::Git, git);
+        setup
+    }
+
     pub fn chosen(&self, file: &str, note: &str) -> Chosen {
         let parts: Vec<&str> = file.split('/').collect();
         Chosen {
@@ -299,25 +383,31 @@ impl World {
         Request {
             summary: "a better card".into(),
             flows: vec![self.chosen(FILE, "The card says more.\n\nIt is longer too.")],
-            agent: None,
+            agent: Some("claude".into()),
             reference: vec![],
         }
     }
 
-    pub fn start(&self) -> u32 {
-        self.publisher.start(self.setup(), self.request()).unwrap()
+    pub fn start(&self) -> &'static str {
+        self.start_with(self.setup())
+    }
+
+    /// Another publish may ask GitHub again.
+    pub fn start_with(&self, setup: Setup) -> &'static str {
+        let _ = fs::remove_file(self.gh("opened"));
+        starts(&self.publisher, setup, self.request()).unwrap()
     }
 
     /// Waits until there is nothing left for the job to do by itself.
-    pub fn rest(&self, job: u32) -> State {
+    pub fn rest(&self, job: &str) -> State {
         self.until(job, |s| !matches!(s, State::Working { .. }))
     }
 
-    pub fn until(&self, job: u32, good: impl Fn(&State) -> bool) -> State {
+    pub fn until(&self, job: &str, good: impl Fn(&State) -> bool) -> State {
         self.within(Duration::from_secs(60), job, good)
     }
 
-    pub fn within(&self, at_most: Duration, job: u32, good: impl Fn(&State) -> bool) -> State {
+    pub fn within(&self, at_most: Duration, job: &str, good: impl Fn(&State) -> bool) -> State {
         let end = Instant::now() + at_most;
         loop {
             let now = self.publisher.read(job).unwrap();
@@ -330,12 +420,21 @@ impl World {
     }
 
     /// Publishes as far as the question.
-    pub fn asked(&self) -> (u32, Plan) {
+    pub fn asked(&self) -> (&'static str, Plan) {
         let job = self.start();
         (job, self.plan(job))
     }
 
-    pub fn plan(&self, job: u32) -> Plan {
+    /// The question after the one with this number.
+    pub fn next(&self, job: &str, ask: u32) -> Plan {
+        let new = |s: &State| matches!(s, State::Confirm { plan } if plan.ask != ask);
+        match self.until(job, |s| new(s) || matches!(s, State::Failed { .. })) {
+            State::Confirm { plan } => *plan,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub fn plan(&self, job: &str) -> Plan {
         match self.rest(job) {
             State::Confirm { plan } => *plan,
             other => panic!("{other:?}"),
@@ -343,7 +442,7 @@ impl World {
     }
 
     /// Says yes, and waits for the end or another question.
-    pub fn yes(&self, job: u32, plan: &Plan) -> State {
+    pub fn yes(&self, job: &str, plan: &Plan) -> State {
         self.publisher
             .confirm(job, plan.ask, Answers::default())
             .unwrap();
@@ -372,6 +471,58 @@ impl World {
     /// Keeps a note of what is under way from now on, as the app does.
     pub fn noted(&self, publisher: &Publisher) {
         publisher.watch(self.dir.join("data"));
+    }
+
+    /// The folder of the notes, part by part: Windows shows a path with its own sign between them.
+    pub fn unfinished(&self) -> PathBuf {
+        self.dir.join("data").join("unfinished")
+    }
+
+    /// The note of a publish that was left.
+    pub fn left(&self, commit: &str) -> PathBuf {
+        self.unfinished().join(format!("{commit}.json"))
+    }
+
+    /// Another editor on the same computer, with what is on the disk.
+    pub fn beside(&self) -> World {
+        let next = World {
+            publisher: Publisher::default(),
+            dir: self.dir.clone(),
+            python: self.python.clone(),
+        };
+        next.noted(&next.publisher);
+        next
+    }
+
+    /// The editor starts again.
+    pub fn restarted(&self) -> World {
+        self.publisher.stop(Duration::from_secs(10));
+        self.beside()
+    }
+
+    /// Waits until a stand-in stands still, as `pause` asks of it.
+    pub fn paused(&self) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !self.gh("paused").exists() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Lets a stand-in go on that `pause` holds. Windows refuses to remove a file while it is read.
+    pub fn go_on(&self, pause: &str) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while let Err(e) = fs::remove_file(self.gh(pause)) {
+            let gone = e.kind() == std::io::ErrorKind::NotFound;
+            assert!(!gone && Instant::now() < end, "{pause}: {e}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Each call of `gh`, and of git when it is watched.
+    pub fn calls(&self) -> Vec<String> {
+        let all = fs::read_to_string(self.gh("calls")).unwrap_or_default();
+        all.lines().map(str::to_owned).collect()
     }
 
     pub fn fails(&self) -> (String, State) {

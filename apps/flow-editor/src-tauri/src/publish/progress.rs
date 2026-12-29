@@ -21,8 +21,7 @@ const CHANNELS: [&str; 2] = ["staging", "production"];
 const REPORT: &str = "flow-deploy-report";
 
 /// What is asked about a pull request.
-const PULL: &str = "number url title state isDraft mergeStateStatus reviewDecision mergedAt \
-    mergeCommit { oid } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
+const PULL: &str = "number url title state isDraft mergedAt mergeCommit { oid }";
 
 /// One answer with all there is to show: the pull requests a version may be in, the latest
 /// deploys to each environment, and `flows.json` of `main` as it is now, which says whether each
