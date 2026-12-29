@@ -215,6 +215,10 @@ fn summed(note: &Note) -> io::Result<serde_json::Value> {
     Ok(json!({ "format": FORMAT, "kept": kept, "sha256": sum }))
 }
 
+fn written(note: &Note) -> io::Result<Vec<u8>> {
+    Ok(summed(note)?.to_string().into_bytes())
+}
+
 fn read_note(text: &[u8]) -> Option<Note> {
     let all = strict::json(std::str::from_utf8(text).ok()?)?;
     let note: Note = serde_json::from_value(all.get("kept")?.clone()).ok()?;
@@ -405,6 +409,8 @@ const NO_NOTE: &str = "Something in the app's folder has the name of a note, or 
                        notes, and can't be read as one. Nothing is published before it is set \
                        aside.";
 
+const CHANGED: &str = "the note was changed since it was written, so it stays as it is";
+
 /// In place of the name of an account that is not known.
 const NOBODY_KNOWS: &str = "an account whose name can't be read on this computer";
 
@@ -534,22 +540,34 @@ impl Notes {
         fits.then(|| Some(self.dir(place)?.join(format!("{name}.json"))))?
     }
 
-    /// Notes what is about to be sent, or what GitHub said of it.
-    pub fn keep(&self, note: &Note) -> Result<(), Unkept> {
+    /// Notes what is about to be sent, or what GitHub said of it. `was` is the note that this
+    /// publish wrote before, and only that one is written over.
+    pub fn keep(&self, note: &Note, was: Option<&Note>) -> Result<(), Unkept> {
         let Some(file) = self.file(Place::Unfinished, &note.commit) else {
             return Err(io::Error::other(NO_FOLDER).into());
         };
-        self.is_own(Place::Unfinished, &file)?;
-        write(&file, summed(note)?.to_string().as_bytes())
+        self.is_as_written(&file, was)?;
+        write(&file, &written(note)?)
     }
 
-    /// Removes the note of a publish that ended well.
-    pub fn drop(&self, commit: &str) -> io::Result<()> {
-        let Some(file) = self.file(Place::Unfinished, commit) else {
+    /// Removes the note of a publish that ended well, when it still is as that wrote it.
+    pub fn drop(&self, note: &Note) -> io::Result<()> {
+        let Some(file) = self.file(Place::Unfinished, &note.commit) else {
             return Ok(());
         };
-        self.is_own(Place::Unfinished, &file)?;
+        self.is_as_written(&file, Some(note))?;
         remove(&file)
+    }
+
+    /// Refuses a file that is not, letter by letter, the note that this publish wrote: nobody has
+    /// agreed that it goes. Where there is none any more, nothing is lost.
+    fn is_as_written(&self, file: &Path, was: Option<&Note>) -> io::Result<()> {
+        self.is_own(Place::Unfinished, file)?;
+        match (text(file)?, was) {
+            (None, _) => Ok(()),
+            (Some(is), Some(was)) if is == written(was)? => Ok(()),
+            _ => Err(io::Error::other(CHANGED)),
+        }
     }
 
     /// Refuses a publish while any of its versions is in a note, or while nobody can say what is.
@@ -945,6 +963,56 @@ mod tests {
         let (after, before) = (Unnoted::from(after), Unnoted::from(before));
         assert_eq!((after.unsure, before.unsure), (true, false));
         assert!(!after.why.is_empty() && !before.why.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_the_note_that_was_written_is_written_over_or_removed() {
+        let name = format!("flow-editor-own-note-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        let notes = Notes(Some(dir.clone()));
+        let version = Version {
+            folder: "lite".into(),
+            id: "sample-pack".into(),
+            version: "1.1.0".into(),
+        };
+        let note = Note {
+            publish: "one".into(),
+            branch: version.branch(),
+            versions: vec![version],
+            commit: "d".repeat(40),
+            never: None,
+            opened: None,
+        };
+        let never = Some(Never::Refused);
+        let said = Note {
+            never,
+            ..note.clone()
+        };
+        let file = notes.file(Place::Unfinished, &note.commit).unwrap();
+        notes.keep(&note, None).unwrap();
+        // It is there, and the one who wants to write knows nothing of it.
+        assert!(notes.keep(&said, None).is_err());
+        assert!(notes.drop(&said).is_err());
+        assert_eq!(fs::read(&file).unwrap(), written(&note).unwrap());
+        notes.keep(&said, Some(&note)).unwrap();
+        notes.drop(&said).unwrap();
+        // It is gone: nothing is written over, and it holds its versions again.
+        notes.drop(&note).unwrap();
+        notes.keep(&said, Some(&note)).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), written(&said).unwrap());
+        #[cfg(unix)]
+        {
+            // A link to the very same words is another thing.
+            let theirs = dir.join("theirs");
+            fs::rename(&file, &theirs).unwrap();
+            std::os::unix::fs::symlink(&theirs, &file).unwrap();
+            assert!(notes.keep(&note, Some(&said)).is_err());
+            assert!(notes.drop(&said).is_err());
+            assert!(file.is_symlink());
+            assert_eq!(fs::read(&theirs).unwrap(), written(&said).unwrap());
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

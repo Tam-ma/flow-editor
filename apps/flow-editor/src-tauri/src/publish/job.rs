@@ -482,17 +482,18 @@ impl Send<'_> {
             never: None,
             opened: None,
         };
-        if let Err(e) = self.notes.keep(&note) {
+        if let Err(e) = self.notes.keep(&note, None) {
             let Unnoted { why, unsure } = e.into();
             let because = if unsure {
                 "the app couldn't confirm that its note was saved here"
             } else {
                 "it could not be noted here"
             };
-            // It may be there all the same, and nothing was sent.
+            // Nothing was sent, so a note that is there all the same goes.
+            let left = unsure.then(|| self.notes.drop(&note).err()).flatten();
             return Err(Failure {
                 message: format!("nothing was sent, because {because}: {why}"),
-                unnoted: self.notes.drop(commit).err().map(Unnoted::from),
+                unnoted: left.map(Unnoted::from),
                 ..Failure::default()
             }
             .into());
@@ -509,7 +510,11 @@ impl Send<'_> {
             };
             if never.is_some() {
                 f.fate = Fate::NoPull;
-                let noted = self.notes.keep(&Note { never, ..note });
+                let said = Note {
+                    never,
+                    ..note.clone()
+                };
+                let noted = self.notes.keep(&said, Some(&note));
                 f.unnoted = noted.err().map(Unnoted::from);
             }
             End::Failed(f)
@@ -528,7 +533,7 @@ impl Send<'_> {
         } = self.plan;
         if !self.copy.create(branch, commit)? {
             // Nothing of this publish is on GitHub, so nothing is to be noted of it.
-            self.notes.drop(commit).map_err(|e| {
+            self.notes.drop(note).map_err(|e| {
                 End::from(format!(
                     "nothing was sent, and its note cannot be removed: {e}"
                 ))
@@ -561,7 +566,7 @@ impl Send<'_> {
         let noted = if contents == Contents::Reviewed && !stranger {
             // What was found is done with.
             self.job.past.lock().unwrap().forget(review);
-            self.notes.drop(commit).map_err(Unnoted::from)
+            self.notes.drop(note).map_err(Unnoted::from)
         } else {
             let pull = pull.number;
             let opened = Some(Opened {
@@ -569,11 +574,11 @@ impl Send<'_> {
                 contents,
                 stranger,
             });
-            let note = Note {
+            let said = Note {
                 opened,
                 ..note.clone()
             };
-            self.notes.keep(&note).map_err(Unnoted::from)
+            self.notes.keep(&said, Some(note)).map_err(Unnoted::from)
         };
         Ok(Done::Opened {
             pull,

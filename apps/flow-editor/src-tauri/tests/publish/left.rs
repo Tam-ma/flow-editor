@@ -1242,6 +1242,40 @@ fn a_note_that_got_another_spelling_during_a_publish_is_not_written_over() {
 }
 
 #[test]
+fn a_note_that_was_changed_during_a_publish_is_neither_written_over_nor_removed() {
+    const CHANGED: &str = "the note was changed since it was written, so it stays as it is";
+    // What GitHub answers: no, a pull request with something else in it, and one that is as it
+    // should be. And the branch was there already.
+    for case in ["refuses", "opens", "good", "twice"] {
+        let w = World::new(&format!("changed-note-{case}"));
+        let dir = w.unfinished();
+        let says = json!({ "head": { "sha": "e".repeat(40) } }).to_string();
+        match case {
+            "opens" => fs::write(w.gh(case), says).unwrap(),
+            "good" => {}
+            _ => fs::write(w.gh(case), "").unwrap(),
+        }
+        // The branch is sent when this runs.
+        let hook = match case {
+            "twice" => "pre-receive",
+            _ => "post-receive",
+        };
+        let change = "for f in *.json; do printf changed > \"$f\"; done";
+        w.hook(hook, &format!("cd '{}' && {change}", dir.display()));
+        let (job, plan) = w.asked();
+        let why = match w.yes(job, &plan) {
+            State::Failed { unnoted, .. } if case == "refuses" => unnoted.map(|u| u.why),
+            State::Opened { unnoted, .. } => unnoted.map(|u| u.why),
+            State::Failed { message, .. } => Some(message),
+            state => panic!("{case}: {state:?}"),
+        };
+        assert!(why.unwrap_or_default().contains(CHANGED), "{case}");
+        assert_eq!(fs::read(w.left(&plan.commit)).unwrap(), b"changed");
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 2, "it and the lock");
+    }
+}
+
+#[test]
 fn a_note_of_an_earlier_version_in_another_spelling_holds_every_publish() {
     for (place, dir, name) in [
         (Place::Publishes, "publishes", "a".repeat(40)),
