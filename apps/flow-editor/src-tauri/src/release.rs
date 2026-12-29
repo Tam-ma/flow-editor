@@ -14,6 +14,7 @@
 
 use crate::flows::{ErrorKind, HostError};
 use serde::Serialize;
+use std::collections::HashSet;
 use std::hash::{BuildHasher, Hasher};
 use std::path::Path;
 use std::sync::Mutex;
@@ -30,7 +31,16 @@ pub const RELEASES: &str = "https://github.com/Tam-ma/flow-editor/releases/downl
 pub struct Pending {
     found: Mutex<Option<Update>>,
     ready: Mutex<Option<(Update, Vec<u8>)>>,
-    hold: Mutex<Option<String>>,
+    hold: Mutex<Hold>,
+}
+
+#[derive(Default)]
+struct Hold {
+    /// The token of the restart that holds the work.
+    now: Option<String>,
+    /// Those that were let go of. None of them holds any more, also when it is asked for only
+    /// afterwards: a call may arrive late.
+    over: HashSet<String>,
 }
 
 /// Work of the host that a restart would lose, and that it holds off.
@@ -69,7 +79,13 @@ impl Pending {
     /// under way, nothing is ready, or some work is.
     pub fn reserve(&self, token: &str, ready: bool, work: &[&dyn Holds]) -> Result<(), HostError> {
         let mut hold = self.hold.lock().unwrap();
-        if hold.is_some() {
+        if hold.over.contains(token) {
+            return Err(HostError::new(
+                ErrorKind::Invalid,
+                "this restart was stopped",
+            ));
+        }
+        if hold.now.is_some() {
             return Err(busy("a restart is under way"));
         }
         if !ready {
@@ -84,7 +100,7 @@ impl Pending {
                 return Err(busy(why));
             }
         }
-        *hold = Some(token.into());
+        hold.now = Some(token.into());
         Ok(())
     }
 
@@ -97,13 +113,13 @@ impl Pending {
         work: &[&dyn Holds],
     ) -> Result<(), HostError> {
         let mut hold = self.hold.lock().unwrap();
-        if hold.as_deref() != Some(token) {
+        if hold.now.as_deref() != Some(token) {
             return Err(HostError::new(
                 ErrorKind::Invalid,
                 "no restart was asked for",
             ));
         }
-        *hold = None;
+        hold.now = None;
         if !nothing_unsaved {
             work.iter().for_each(|w| w.let_go());
             return Err(busy("there are unsaved changes"));
@@ -131,18 +147,19 @@ impl Pending {
         install().inspect_err(|_| work.iter().for_each(|w| w.let_go()))
     }
 
-    /// Lets go of the hold of this token, if it is the one.
+    /// Lets go of the hold of this token, if it is the one. From now on it can't hold any more.
     pub fn unreserve(&self, token: &str, work: &[&dyn Holds]) {
         let mut hold = self.hold.lock().unwrap();
-        if hold.as_deref() == Some(token) {
-            *hold = None;
+        hold.over.insert(token.into());
+        if hold.now.as_deref() == Some(token) {
+            hold.now = None;
             work.iter().for_each(|w| w.let_go());
         }
     }
 
     /// Lets go of any hold: the page that asked for it is gone.
     pub fn forget(&self, work: &[&dyn Holds]) {
-        if self.hold.lock().unwrap().take().is_some() {
+        if self.hold.lock().unwrap().now.take().is_some() {
             work.iter().for_each(|w| w.let_go());
         }
     }
@@ -551,6 +568,20 @@ mod tests {
             .unwrap();
         assert_eq!(installs.get(), 1);
         // Installed: held until the editor ends.
+        assert!(runs.held.get());
+    }
+
+    #[test]
+    fn a_restart_that_was_let_go_of_does_not_hold_afterwards() {
+        let runs = Work::default();
+        let pending = Pending::default();
+        // It arrives only after it was let go of.
+        pending.unreserve("late", &[&runs]);
+        let refused = pending.reserve("late", true, &[&runs]).unwrap_err();
+        assert_eq!(refused.message, "this restart was stopped");
+        assert!(!runs.held.get());
+        // The next one holds.
+        pending.reserve("next", true, &[&runs]).unwrap();
         assert!(runs.held.get());
     }
 

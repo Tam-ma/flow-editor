@@ -45,7 +45,10 @@ export interface ReleaseHost {
    * fails, the host lets go of its hold.
    */
   restart(token: string, nothingUnsaved: boolean): Promise<void>;
-  /** Lets go of the hold: runs and publishes may start again. */
+  /**
+   * Lets go of the hold: runs and publishes may start again. From then on the host refuses to hold
+   * by this token, also when that was asked before and arrives only now.
+   */
   unreserve(token: string): Promise<void>;
   /** Whether this is the first time this install opens: then the system's warning is told. */
   firstRun(): Promise<boolean>;
@@ -377,9 +380,19 @@ export class Updates {
     if (this.state.kind === "waiting") void this.restart();
   }
 
-  private wait(release: Release, why: string[]) {
+  /** The one that a restart would install: a newer one may be ready since `known` was read. */
+  private newest(known: Release): Release {
+    return this.ready ?? known;
+  }
+
+  private wait(known: Release, why: string[]) {
     const { state } = this;
-    if (state.kind !== "waiting" || why.join() !== state.why.join())
+    const release = this.newest(known);
+    if (
+      state.kind !== "waiting" ||
+      why.join() !== state.why.join() ||
+      release.version !== state.release.version
+    )
       this.set({ kind: "waiting", release, why });
   }
 
@@ -434,7 +447,8 @@ export class Updates {
 
   /**
    * Asks the host for a hold by the name of `token`. False when no answer comes in time or the
-   * restart is stopped: the host may have it all the same, so whoever asked lets go of it.
+   * restart is stopped: the host may have it all the same, or only get to it later. So whoever
+   * asked lets go of it, and what was let go of holds nothing any more.
    */
   private async hold(token: string): Promise<boolean> {
     let stop = () => {};
@@ -444,12 +458,8 @@ export class Updates {
       stop = this.clock.later(RELEASE_MS, goOn);
     });
     this.holding.add(goOn);
-    const asked = this.host.reserve(token);
     try {
-      const held = await Promise.race([asked.then(() => true), none]);
-      // It may come only now, after it was let go of.
-      if (!held) asked.then(() => this.host.unreserve(token)).catch(() => {});
-      return held;
+      return await Promise.race([this.host.reserve(token).then(() => true), none]);
     } finally {
       stop();
       this.holding.delete(goOn);
@@ -516,7 +526,7 @@ export class Updates {
         if (seq !== this.restartSeq) return;
         if (!goes) {
           void this.release();
-          return this.set({ kind: "ready", release: this.ready ?? release });
+          return this.set({ kind: "ready", release: this.newest(release) });
         }
         for (const point of named(open)) this.agreed.add(point);
       }
@@ -527,9 +537,17 @@ export class Updates {
       try {
         held = await this.hold(token);
       } catch (e) {
+        const isBusy = e instanceof HostError && e.kind === "busy";
+        // Any other failure may be of the answer alone, and the host holds all the same.
+        if (!isBusy) void this.release(token);
         if (seq !== this.restartSeq) return;
-        if (e instanceof HostError && e.kind === "busy") return this.busy(release, e);
-        this.set({ kind: "failed", during: "restart", release, ...plain("restart", e) });
+        if (isBusy) return this.busy(release, e);
+        this.set({
+          kind: "failed",
+          during: "restart",
+          release: this.newest(release),
+          ...plain("restart", e),
+        });
         return;
       }
       if (seq !== this.restartSeq) {
@@ -546,7 +564,7 @@ export class Updates {
       const last = await this.open();
       if (this.isNew(last)) late = { open: last };
       if (late || seq !== this.restartSeq) {
-        await this.letGo(seq, this.ready ?? release, token);
+        await this.letGo(seq, release, token);
         if (seq !== this.restartSeq) return;
         continue;
       }
@@ -561,20 +579,19 @@ export class Updates {
       const still = whyNot(this.pageOf.work());
       if (still.length) {
         releasePage();
-        await this.letGo(seq, this.ready ?? release, token);
+        await this.letGo(seq, release, token);
         if (seq !== this.restartSeq) return;
-        const latestRelease = this.ready ?? release;
         const now = whyNot(this.pageOf.work());
-        if (now.length) return this.wait(latestRelease, now);
+        if (now.length) return this.wait(release, now);
         // The work that held us finished while we let go of the host's hold: retry immediately
         // (up to a small cap so a flip-flopping page cannot spin forever).
         attempts++;
         if (attempts < 4) continue;
-        this.wait(latestRelease, still);
+        this.wait(release, still);
         this.stopRetry = this.clock.later(RETRY_MS, () => void this.restart());
         return;
       }
-      const latestRelease = this.ready ?? release;
+      const latestRelease = this.newest(release);
       this.set({ kind: "restarting", release: latestRelease });
       this.stopNext?.();
       this.stopNext = null;
@@ -604,7 +621,7 @@ export class Updates {
     this.stopRetry?.();
     this.stopRetry = null;
     void this.release();
-    this.set({ kind: "ready", release: this.state.release });
+    this.set({ kind: "ready", release: this.newest(this.state.release) });
   }
 
   /**

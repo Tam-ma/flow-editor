@@ -2075,29 +2075,30 @@ exit 3"#,
         }
     }
 
-    /// The name of the script that a command line runs, which tells one Node from another: the
-    /// first word that ends like one and is no value of an option. Nothing else of it is printed:
-    /// there may be a secret in it, or in the environment behind it.
+    /// Which of the known scripts a command line runs, to tell one Node from another. The name comes
+    /// from here and never from the line: there may be a secret in it, or in the environment behind.
     #[cfg(any(target_os = "macos", windows))]
-    fn script(line: &str) -> &str {
-        let words = line.split_whitespace().map(|w| w.trim_matches('"'));
-        let mut words = words.take_while(|w| !w.contains('='));
-        let mut before = "";
-        words
-            .find(|w| {
-                let is_value = std::mem::replace(&mut before, w).starts_with('-');
-                !is_value && [".js", ".mjs", ".cjs"].iter().any(|e| w.ends_with(e))
-            })
-            .map_or("", |w| w.rsplit(['/', '\\']).next().unwrap_or(w))
+    fn script(line: &str) -> &'static str {
+        let mut names = line
+            .split_whitespace()
+            .map(|w| w.trim_matches('"').rsplit(['/', '\\']).next());
+        names
+            .find_map(|n| SCRIPTS.into_iter().find(|s| n == Some(s)))
+            .unwrap_or("no known script")
     }
+
+    /// Lite's own worker, and those of its wrangler.
+    #[cfg(any(target_os = "macos", windows))]
+    const SCRIPTS: [&str; 3] = ["index.js", "wrangler.js", "cli.js"];
 
     #[cfg(any(target_os = "macos", windows))]
     #[test]
-    fn only_the_name_of_the_script_is_told() {
-        let line = "7 1 S /a/node --key k.js /b/gateway.mjs /c/other.js K=/x/s.js";
-        assert_eq!(script(line), "gateway.mjs");
-        assert_eq!(script("node.exe \"C:\\d\\main.js\" --key k.js"), "main.js");
-        assert_eq!(script("7 1 S node --key k.js K=/x/s.js"), "");
+    fn nothing_of_a_command_line_is_told_but_a_known_script() {
+        let line = "7 1 S /a/node /b/bin/wrangler.js dev --header \"A: Bearer private.js\"";
+        assert_eq!(script(line), "wrangler.js");
+        assert_eq!(script("node.exe \"C:\\d\\cli.js\" --key k.js"), "cli.js");
+        let line = "node --header \"A: Bearer private.js\" /b/other.mjs K=/x/s.js";
+        assert_eq!(script(line), "no known script");
     }
 
     /// The folders of this process's runs that are still there, a little after their end: a

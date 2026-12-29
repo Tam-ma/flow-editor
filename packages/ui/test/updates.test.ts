@@ -852,6 +852,61 @@ describe("restarting into it", () => {
     expect([state().kind, host.reserved, host.restarts]).toEqual(["ready", null, 0]);
   });
 
+  it("asked to hold only after it was called off, the host doesn't, whether anybody hears of it", async () => {
+    const { host, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const reserve = host.reserve.bind(host);
+    let arrive = () => {};
+    host.reserve = async (token) => {
+      await new Promise<void>((done) => (arrive = done));
+      await reserve(token).catch(() => {});
+      await new Promise(() => {});
+    };
+    const restarting = updates.restart();
+    await settle();
+    updates.hide();
+    await restarting;
+    arrive();
+    await settle();
+    expect([state().kind, host.reserved]).toEqual(["ready", null]);
+    host.reserve = reserve;
+    await updates.restart();
+    expect(host.restarts).toBe(1);
+  });
+
+  it("told that it failed though the host holds, it lets go of it", async () => {
+    const { host, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const reserve = host.reserve.bind(host);
+    host.reserve = async (token) => {
+      await reserve(token);
+      throw new Error("the answer got lost");
+    };
+    await updates.restart();
+    await settle();
+    expect([state().kind, host.reserved]).toEqual(["failed", null]);
+  });
+
+  it("names the version that is ready now, when a newer one came while it was asked for", async () => {
+    const { host, clock, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const reserve = host.reserve.bind(host);
+    host.reserve = () => new Promise(() => {});
+    void updates.restart();
+    await settle();
+    const newer = { ...NEW, version: "9.9.9" };
+    host.latest = newer;
+    await updates.check();
+    await clock.pass(RELEASE_MS);
+    expect(state()).toMatchObject({ kind: "waiting", release: newer });
+    updates.cancelRestart();
+    await settle();
+    expect(state()).toEqual({ kind: "ready", release: newer });
+    host.reserve = reserve;
+    await updates.restart();
+    expect(host.restarted).toEqual(["9.9.9"]);
+  });
+
   it("asked for from the settings, its note is there to call it off", async () => {
     const { host, updates } = setup({ latest: NEW });
     await updates.check();

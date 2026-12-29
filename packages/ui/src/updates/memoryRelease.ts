@@ -44,6 +44,8 @@ export class MemoryRelease implements ReleaseHost {
   private found: Release | null = null;
   /** What was downloaded, and stays ready until a newer one is. */
   private downloaded: Release | null = null;
+  /** The tokens that were let go of: none of them holds any more. */
+  private readonly over = new Set<string>();
 
   constructor(seed: MemoryReleaseSeed = {}) {
     this.own = seed.version ?? "0.1.0";
@@ -95,6 +97,7 @@ export class MemoryRelease implements ReleaseHost {
   }
 
   async reserve(token: string) {
+    if (this.over.has(token)) throw new HostError("invalid", "this restart was stopped");
     if (!this.downloaded) throw new HostError("missing", "the update is not downloaded");
     if (this.reserved) throw new HostError("busy", "a restart is under way");
     if (this.busy) throw new HostError("busy", this.busy);
@@ -114,6 +117,7 @@ export class MemoryRelease implements ReleaseHost {
   }
 
   async unreserve(token: string) {
+    this.over.add(token);
     if (token === this.reserved) this.reserved = null;
   }
 
