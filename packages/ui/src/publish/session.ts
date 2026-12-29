@@ -245,7 +245,9 @@ export class PublishSession {
         const at = (n: PublishNote) => `${n.place} ${n.name}`;
         // One that is missing or can't be read may be written over just now: it stays as it was.
         const read = new Set(notes.filter((n) => n.broken !== "unread").map(at));
-        const kept = sure ? [] : this.current.filter((n) => !read.has(at(n)));
+        // What is no note is not: it is gone once the person has moved it.
+        const may = this.current.filter((n) => n.broken !== "no-note");
+        const kept = sure ? [] : may.filter((n) => !read.has(at(n)));
         this.kept = new Set(kept.map(at));
         this.current = [...notes.filter((n) => !this.kept.has(at(n))), ...kept];
         // What went on when it began may be over when something was told since.

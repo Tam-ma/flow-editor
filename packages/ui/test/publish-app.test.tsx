@@ -2109,6 +2109,8 @@ describe("the note of a publish", () => {
     cleanup();
     host = await holds({ id: "2e622e68656c64" }, "/made/up/unfinished/.b.held", unknown);
     host.publisher.left = [];
+    // Also while another editor has the notes in use: it is no note that may be written over.
+    host.publisher.sure = false;
     fireEvent.click(button("Look again"));
     await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
     expect(screen.queryByTestId("note")).toBe(null);
