@@ -49,7 +49,8 @@ pub(super) struct Heard {
     pub model: String,
 }
 
-type Args = fn(&Shell, &Tool, &Question, &Path) -> Result<Vec<OsString>, End>;
+/// The arguments, with the model when they name one.
+type Args = fn(&Shell, &Tool, &Question, &Path) -> Result<(Vec<OsString>, Option<String>), End>;
 /// An answer, with the model when it is named; or why there is none that counts.
 type Answered = Result<(String, Option<String>), &'static str>;
 
@@ -65,8 +66,6 @@ struct Kind {
     hear: fn(&[Value]) -> Answered,
     /// Whether there are instructions of the person's that it heeds in any case.
     personal: fn() -> bool,
-    /// The model it will use, for one that does not say it.
-    model: fn(&Shell, &Tool) -> Option<String>,
 }
 
 /// The first that is ready is offered, unless the person chose one.
@@ -83,11 +82,10 @@ static KINDS: [Kind; 2] = [
             let mut args: Vec<OsString> = CLAUDE.iter().map(Into::into).collect();
             args.extend(["--json-schema".into(), q.schema.to_string().into()]);
             args.extend(["--system-prompt".into(), q.instructions.into()]);
-            Ok(args)
+            Ok((args, None))
         },
         hear: claude,
         personal: || false,
-        model: |_, _| None,
     },
     Kind {
         id: "codex",
@@ -97,7 +95,6 @@ static KINDS: [Kind; 2] = [
         args: codex_args,
         hear: codex,
         personal: || codex_home().is_some_and(|dir| has_words(&dir)),
-        model: codex_model,
     },
 ];
 
@@ -227,7 +224,12 @@ const ACTS: [&str; 24] = [
     "workspace_dependencies",
 ];
 
-fn codex_args(shell: &Shell, tool: &Tool, q: &Question, own: &Path) -> Result<Vec<OsString>, End> {
+fn codex_args(
+    shell: &Shell,
+    tool: &Tool,
+    q: &Question,
+    own: &Path,
+) -> Result<(Vec<OsString>, Option<String>), End> {
     let (schema, words) = (own.join("schema.json"), own.join("instructions.md"));
     fs::write(&schema, q.schema.to_string()).map_err(|e| e.to_string())?;
     fs::write(&words, q.instructions).map_err(|e| e.to_string())?;
@@ -268,11 +270,12 @@ fn codex_args(shell: &Shell, tool: &Tool, q: &Question, own: &Path) -> Result<Ve
     for part in ACTS.iter().filter(|p| known.contains(p)) {
         args.extend(["--disable".into(), (*part).into()]);
     }
-    if let Some(model) = codex_model(shell, tool) {
+    let model = codex_model(shell, tool);
+    if let Some(model) = &model {
         args.extend(["--model".into(), model.into()]);
     }
     args.push("-".into());
-    Ok(args)
+    Ok((args, model))
 }
 
 /// The model Codex takes first, of those it offers. Its answers do not name it.
@@ -412,7 +415,7 @@ impl Reviewer {
         let own = shell.files.dir.join("review");
         let empty = own.join("empty");
         fs::create_dir_all(&empty).map_err(|e| e.to_string())?;
-        let args = (self.kind.args)(shell, &self.tool, question, &own)?;
+        let (args, asked) = (self.kind.args)(shell, &self.tool, question, &own)?;
         let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
         let mut env = home();
         env.extend(
@@ -449,10 +452,9 @@ impl Reviewer {
         }
         let events = events(&said.out).ok_or_else(|| no("not all it wrote can be read"))?;
         let (answer, model) = (self.kind.hear)(&events).map_err(no)?;
-        let model = model.or_else(|| (self.kind.model)(shell, &self.tool));
         Ok(Heard {
             answer,
-            model: model.unwrap_or_else(|| "not known".into()),
+            model: model.or(asked).unwrap_or_else(|| "not known".into()),
         })
     }
 }

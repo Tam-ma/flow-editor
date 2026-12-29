@@ -53,7 +53,10 @@ elif args == ["features", "list"] and (home / "no-features").exists():
 elif args == ["features", "list"]:
     print("shell_tool   stable   true\nhooks   stable   true\nmade_up   stable   true\nold_one   removed   false")
 elif args == ["debug", "models"]:
-    print(json.dumps({"models": [{"slug": "made-up-2", "visibility": "list", "priority": 2},
+    # With a file `new-model` there is a better one as soon as something was reviewed.
+    new = (home / "new-model").exists() and (home / "reviews").exists()
+    better = [{"slug": "made-up-3", "visibility": "list", "priority": 0}] if new else []
+    print(json.dumps({"models": better + [{"slug": "made-up-2", "visibility": "list", "priority": 2},
                                  {"slug": "made-up-0", "visibility": "hide", "priority": 0},
                                  {"slug": "made-up-1", "visibility": "list", "priority": 1}]}))
 else:

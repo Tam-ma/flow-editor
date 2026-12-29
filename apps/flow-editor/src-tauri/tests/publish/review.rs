@@ -356,6 +356,8 @@ fn says_which_agents_are_ready_and_takes_the_one_that_was_chosen() {
 
     let mut request = w.request();
     request.agent = Some("codex".into());
+    // The model that it was asked with counts, not the one that it would take now.
+    fs::write(w.gh("new-model"), "").unwrap();
     let job = starts(&w.publisher, w.setup(), request).unwrap();
     let plan = w.plan(job);
     assert_eq!(plan.review.name.as_deref(), Some("Codex 9.8.7"));
