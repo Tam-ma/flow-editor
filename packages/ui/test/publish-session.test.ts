@@ -1085,6 +1085,29 @@ describe("a publish", () => {
     expect(s.getLeft()).toHaveLength(1);
   });
 
+  it("does not take a late answer for the one to a later request", async () => {
+    const { host, s } = session();
+    const answers: ((left: PublishNotes) => void)[] = [];
+    host.unfinished = () => new Promise((f) => answers.push(f));
+    vi.useFakeTimers();
+    const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    void s.refresh();
+    // It is asked for again once that is lost: a publish has left a note since.
+    await wait(LOOK_MS / 2);
+    void s.refresh();
+    await wait(LOOK_MS / 2 + 1);
+    expect(answers).toHaveLength(2);
+    // The first answer comes late, and the second one never.
+    answers[0]?.({ busy: false, sure: true, notes: [] });
+    await wait(LOOK_MS + 10);
+    expect(answers).toHaveLength(3);
+    answers[2]?.({ busy: false, sure: true, notes: [NOTE] });
+    await wait(LOOK_MS + 10);
+    expect(s.getLeft()).toEqual([NOTE]);
+    // Then nothing is asked any more.
+    expect(answers).toHaveLength(3);
+  });
+
   it("that the host does not take says why", async () => {
     const { host, s, state, start } = session();
     host.start = () => Promise.reject(new Error("choose the flows folder first"));

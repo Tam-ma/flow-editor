@@ -141,12 +141,14 @@ class Reading<T> {
   /** How many times the host was asked, and the last time that its answer was taken. */
   private looks = 0;
   private taken = 0;
+  /** The first time that belongs to the last request: an answer to one before is not one to it. */
+  private wanted = 0;
   /** How many changes there were that an answer from before may not have. */
   private changes = 0;
 
   /**
    * `take` gets an answer, and whether it was asked for again since. `goesOn` says whether to look
-   * once more, with or without an answer.
+   * once more, with an answer to the last request or without.
    */
   constructor(
     private readonly ask: () => Promise<T>,
@@ -162,25 +164,28 @@ class Reading<T> {
 
   /** Reads it again. Whoever waits for that does not wait for good. */
   async refresh() {
+    this.wanted = this.looks + 1;
+    await this.start();
+  }
+
+  private async start() {
     clearTimeout(this.next);
     this.again = true;
     this.reading ??= this.read().finally(() => {
       this.reading = null;
-      if (this.again) void this.refresh();
+      if (this.again) void this.start();
     });
     await inTime(this.reading).catch(() => {});
   }
 
   private async read() {
-    let known = false;
     while (this.again) {
       this.again = false;
-      const { taken } = this;
       // One that is not answered in time may be lost. It still counts when it comes before the next.
       await inTime(this.look()).catch(() => {});
-      known = this.taken > taken;
     }
-    if (this.goesOn(known)) this.next = setTimeout(() => void this.refresh(), this.pauseMs());
+    const known = this.taken >= this.wanted;
+    if (this.goesOn(known)) this.next = setTimeout(() => void this.start(), this.pauseMs());
   }
 
   /** One look. Its answer goes when a later one was there before it. */
@@ -190,7 +195,7 @@ class Reading<T> {
     const answer = await this.ask();
     if (my < this.taken || changes !== this.changes) return;
     this.taken = my;
-    this.take(answer, this.again);
+    this.take(answer, my < this.wanted);
   }
 }
 
