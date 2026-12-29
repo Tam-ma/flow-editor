@@ -14,7 +14,6 @@ import type {
   PublishStep,
   ReviewAgent,
   ReviewFinding,
-  Unnoted,
 } from "./host.ts";
 import type { WithCallers } from "./LeftBehind.tsx";
 import {
@@ -298,7 +297,7 @@ export function PublishDialog(props: Props) {
                 : FATE[fateOf(failed)]}
             </strong>
             {failed.lost ? ` ${LOST}` : null}
-            <NotNoted unnoted={failed.unnoted} />
+            <NotNoted of={failed} />
           </div>
         ) : null}
         {!ended ? null : forgotten && isStopped(forgotten) ? (
@@ -352,14 +351,21 @@ export function PublishDialog(props: Props) {
 /** What is said of a note that is there and can be read, and may be gone after a crash. */
 const UNSURE = "the app couldn't confirm that the note was saved on this computer";
 
-/** That the note does not say that no pull request was opened, or may not say it for long. */
-const NotNoted = ({ unnoted }: { unnoted: Unnoted | null | undefined }) =>
-  unnoted ? (
+/**
+ * That the note does not say that no pull request was opened, or may not say it for long; or, when
+ * nobody knows that, that it is not there as it should be.
+ */
+const NotNoted = ({ of }: { of: PublishFailure }) =>
+  of.unnoted ? (
     <div data-testid="unnoted">
-      {unnoted.unsure
-        ? `That was noted, but ${UNSURE}, so later it may not say it.`
-        : "That could not be noted on this computer, so later the note will not say it."}
-      <Details>{sentence(unnoted.why)}</Details>
+      {fateOf(of) === "unknown"
+        ? of.unnoted.unsure
+          ? `This publish was noted, but ${UNSURE}, so later nothing here may say that it was started.`
+          : "Its note on this computer is missing or was changed, so later nothing here may say that this publish was started. Look on GitHub before you publish it again."
+        : of.unnoted.unsure
+          ? `That was noted, but ${UNSURE}, so later it may not say it.`
+          : "That could not be noted on this computer, so later the note will not say it."}
+      <Details>{sentence(of.unnoted.why)}</Details>
     </div>
   ) : null;
 
@@ -641,7 +647,7 @@ function Failed(props: {
                 : f.lost
                   ? LOST
                   : FAILED[f.step]}
-        <NotNoted unnoted={f.unnoted} />
+        <NotNoted of={f} />
       </div>
       {f.missing.length ? (
         <ul data-testid="publish-missing">

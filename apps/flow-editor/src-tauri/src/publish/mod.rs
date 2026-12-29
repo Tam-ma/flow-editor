@@ -325,7 +325,7 @@ pub struct Failure {
     pub report: Option<Report>,
     /// The last lines of the check.
     pub log: Vec<String>,
-    /// Why the note on this computer does not say that no pull request was opened.
+    /// Why the note on this computer does not say what is known, or is not there as it should be.
     pub unnoted: Option<Unnoted>,
     /// Somebody changed the branch after it was sent.
     pub changed: bool,
@@ -364,7 +364,7 @@ pub enum State {
         missing: Vec<Missing>,
         report: Option<Report>,
         log: Vec<String>,
-        /// Why the note on this computer does not say that no pull request was opened.
+        /// Why the note on this computer does not say what is known, or is not there as it should be.
         unnoted: Option<Unnoted>,
         /// Somebody changed the branch after it was sent.
         changed: bool,
@@ -888,6 +888,27 @@ mod unit_tests {
                 .unwrap_err();
             assert_eq!(e.kind, ErrorKind::Invalid);
         }
+    }
+
+    #[test]
+    fn one_that_breaks_down_is_over() {
+        let publisher = Publisher::default();
+        publisher
+            .launch("1", 0, |_| panic!("a made-up breakdown"))
+            .unwrap();
+        ends(&publisher);
+        let state = publisher.read("1").unwrap();
+        assert!(matches!(&state, State::Failed { fate, .. } if *fate == Fate::NotOpened));
+        publisher
+            .launch("2", 0, |job| {
+                job.stop.too_late()?;
+                panic!("a made-up breakdown")
+            })
+            .unwrap();
+        ends(&publisher);
+        // Something may have been sent by then.
+        let state = publisher.read("2").unwrap();
+        assert!(matches!(&state, State::Failed { fate, .. } if *fate == Fate::Unknown));
     }
 
     #[test]

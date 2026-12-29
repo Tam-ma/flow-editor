@@ -176,7 +176,7 @@ export interface PublishFailure {
   report: PublishReport | null;
   /** The last lines of the check. */
   log: string[];
-  /** Why the note on this computer does not say that no pull request was opened. */
+  /** Why the note on this computer does not say what is known, or is not there as it should be. */
   unnoted?: Unnoted | null;
   /** Somebody changed the branch after it was sent. */
   changed?: boolean;

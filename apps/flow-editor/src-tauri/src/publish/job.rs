@@ -15,6 +15,7 @@ use crate::layout::Layout;
 use crate::published::{is_revision, plain};
 use std::collections::BTreeSet;
 use std::fs;
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 
 /// The programs the flows need.
@@ -125,10 +126,38 @@ pub(super) enum Done {
     Exists { branch: String, pull: Option<Pull> },
 }
 
+/// What was sent, before its note says so.
+enum Sent {
+    Opened(hub::New),
+    /// The branch was there already.
+    Exists,
+}
+
+/// What `work` ends with. When it breaks down in the middle, nobody knows how far it came: that is
+/// an end like any other, or the publish would never be over.
+fn caught<T>(work: impl FnOnce() -> Result<T, End>) -> Result<T, End> {
+    std::panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| {
+        Err(Failure {
+            message: "the app broke down in the middle of it".into(),
+            fate: Fate::Unknown,
+            ..Failure::default()
+        }
+        .into())
+    })
+}
+
 impl Job {
     /// All of it, on a thread of its own. The job's folder is gone when it is over.
     pub(super) fn run(&self, work: impl FnOnce(&Job) -> Result<Done, End>) {
-        let end = work(self);
+        let end = caught(|| work(self)).map_err(|end| match end {
+            // Before anything could be sent it is known that nothing was.
+            End::Failed(f) if f.fate == Fate::Unknown && !self.stop.is_late() => Failure {
+                fate: Fate::NotOpened,
+                ..*f
+            }
+            .into(),
+            end => end,
+        });
         let mut now = self.progress.lock().unwrap();
         let step = match &now.state {
             State::Working { step, .. } => *step,
@@ -502,48 +531,21 @@ impl Send<'_> {
             .into());
         }
         self.notes.signed(&self.account.login);
-        self.sent(&note).map_err(|end| {
-            let End::Failed(mut f) = end else {
-                return end;
-            };
-            let never = match f.fate {
-                Fate::NotOpened => Some(Never::Unasked),
-                Fate::NoPull => Some(Never::Refused),
-                _ => None,
-            };
-            if never.is_some() {
-                f.fate = Fate::NoPull;
-                let said = Note {
-                    never,
-                    changed: f.changed,
-                    ..note.clone()
-                };
-                let noted = self.notes.keep(&said, Some(&note));
-                f.unnoted = noted.err().map(Unnoted::from);
-            }
-            End::Failed(f)
-        })
+        let end = caught(|| self.sent());
+        self.settle(&note, end)
     }
 
-    /// From here on something may be on GitHub, whatever goes wrong, so the note stays.
-    fn sent(&self, note: &Note) -> Result<Done, End> {
+    /// Sends it, and says how that ended. What that means for its note is for [`Self::settle`].
+    fn sent(&self) -> Result<Sent, End> {
         let Plan {
             branch,
             commit,
             title,
             body,
-            review,
             ..
         } = self.plan;
         if !self.copy.create(branch, commit)? {
-            // Nothing of this publish is on GitHub, so nothing is to be noted of it.
-            self.notes.drop(note).map_err(|e| {
-                End::from(format!(
-                    "nothing was sent, and its note cannot be removed: {e}"
-                ))
-            })?;
-            let branch = branch.clone();
-            return Ok(Done::Exists { branch, pull: None });
+            return Ok(Sent::Exists);
         }
         self.job.step(Step::Open);
         self.same_account()?;
@@ -562,26 +564,69 @@ impl Send<'_> {
             .into());
         }
         let ready = hub::ready(self.copy.shell, self.account, title, body, branch)?;
-        let hub::New {
-            pull,
-            head,
-            account,
-        } = hub::open(self.copy.shell, &ready)?;
-        // GitHub opens what the branch has at that moment.
-        let contents = match head.filter(|c| is_revision(c)) {
+        hub::open(self.copy.shell, &ready).map(Sent::Opened)
+    }
+
+    /// The one way out once the note is there: brings the note to what is known now, however it
+    /// ended. A note that went away meanwhile is written again, and one that anything else changed
+    /// stays and is told of. Only what surely left nothing behind, or ended well, takes it away.
+    fn settle(&self, note: &Note, end: Result<Sent, End>) -> Result<Done, End> {
+        let mut failure = match end {
+            Ok(Sent::Opened(new)) => return Ok(self.opened(note, new)),
+            // Nothing of this publish is on GitHub, so nothing is to be noted of it.
+            Ok(Sent::Exists) => match self.notes.drop(note) {
+                Ok(()) => {
+                    let branch = self.plan.branch.clone();
+                    return Ok(Done::Exists { branch, pull: None });
+                }
+                Err(e) => Failure {
+                    message: format!("nothing was sent, and its note cannot be removed: {e}"),
+                    ..Failure::default()
+                },
+            },
+            Err(End::Failed(failure)) => *failure,
+            // It was too late for a cancel: the editor ends, and does not wait any longer.
+            Err(End::Cancelled) => Failure {
+                message: "it was stopped on its way to GitHub".into(),
+                fate: Fate::Unknown,
+                ..Failure::default()
+            },
+        };
+        let never = match failure.fate {
+            Fate::NotOpened => Some(Never::Unasked),
+            Fate::NoPull => Some(Never::Refused),
+            Fate::Unknown | Fate::Busy | Fate::Held => None,
+        };
+        if never.is_some() {
+            failure.fate = Fate::NoPull;
+        }
+        let said = Note {
+            never,
+            changed: failure.changed,
+            ..note.clone()
+        };
+        let noted = self.notes.keep(&said, Some(note));
+        failure.unnoted = noted.err().map(Unnoted::from);
+        Err(failure.into())
+    }
+
+    /// GitHub opens what the branch has at that moment, so the note goes only when that is what was
+    /// reviewed.
+    fn opened(&self, note: &Note, new: hub::New) -> Done {
+        let Plan { commit, review, .. } = self.plan;
+        let contents = match new.head.filter(|c| is_revision(c)) {
             Some(head) if head == *commit => Contents::Reviewed,
             Some(_) => Contents::Other,
             None => Contents::Unknown,
         };
-        let stranger = account.as_ref() != Some(self.account);
+        let stranger = new.account.as_ref() != Some(self.account);
         let noted = if contents == Contents::Reviewed && !stranger {
             // What was found is done with.
             self.job.past.lock().unwrap().forget(review);
             self.notes.drop(note).map_err(Unnoted::from)
         } else {
-            let pull = pull.number;
             let opened = Some(Opened {
-                pull,
+                pull: new.pull.number,
                 contents,
                 stranger,
             });
@@ -591,12 +636,12 @@ impl Send<'_> {
             };
             self.notes.keep(&said, Some(note)).map_err(Unnoted::from)
         };
-        Ok(Done::Opened {
-            pull,
+        Done::Opened {
+            pull: new.pull,
             contents,
             stranger,
             unnoted: noted.err(),
-        })
+        }
     }
 
     /// Who said yes is who sends it, or it ends.

@@ -776,6 +776,33 @@ fn opens_nothing_as_another_account_with_the_apps_own_sign_in() {
 }
 
 #[test]
+fn a_publish_that_breaks_down_ends_and_leaves_its_note() {
+    let w = World::new("breaks-down");
+    let who = Arc::new(Mutex::new("someone"));
+    let (setup, _) = own_sign_in(&w, who.clone(), 201);
+    let state = switched_at_the_last_look(&w, setup, || {
+        // The token can't be asked for any more: that panics in the middle of the publish.
+        let who = who.clone();
+        let _ = std::thread::spawn(move || {
+            let _held = who.lock().unwrap();
+            panic!("a made-up breakdown");
+        })
+        .join();
+        for note in fs::read_dir(w.unfinished()).unwrap().flatten() {
+            if note.path().extension().is_some_and(|x| x == "json") {
+                fs::remove_file(note.path()).unwrap();
+            }
+        }
+    });
+    assert!(
+        matches!(&state, State::Failed { fate, unnoted: None, .. } if *fate == Fate::Unknown),
+        "{state:?}"
+    );
+    assert!(!w.publisher.is_busy());
+    assert_eq!(w.publisher.unfinished().len(), 1);
+}
+
+#[test]
 fn a_number_in_an_answer_that_went_wrong_is_no_pull_request() {
     // Each answer has the number, the reviewed commit and the account.
     for (status, ends) in [

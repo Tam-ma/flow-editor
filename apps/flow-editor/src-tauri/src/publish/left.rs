@@ -555,7 +555,12 @@ impl Notes {
             return Err(io::Error::other(NO_FOLDER).into());
         };
         self.is_as_written(&file, was)?;
-        write(&file, &written(note)?)
+        let next = written(note)?;
+        if was == Some(note) && text(&file)?.is_some() {
+            // It says all of it already.
+            return Ok(());
+        }
+        write(&file, &next)
     }
 
     /// Removes the note of a publish that ended well, when it still is as that wrote it.

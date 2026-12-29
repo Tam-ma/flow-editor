@@ -2341,6 +2341,12 @@ describe("what came of the pull request", () => {
     expect(plain(screen.getByTestId("note"))).toContain(CHANGED);
     expect(plain(screen.getByTestId("note"))).not.toContain("Before you remove it");
     cleanup();
+    // When nobody knows whether it was opened, a note that is gone is told of too.
+    await ends({ ...FAILED, step: "open", ...why, fate: "unknown" });
+    expect(plain(screen.getByTestId("unnoted"))).toContain(
+      "Its note on this computer is missing or was changed, so later nothing here may say that this publish was started. Look on GitHub before you publish it again.",
+    );
+    cleanup();
     // Also when no note can be shown.
     await ends({ ...FAILED, step: "open", ...why, fate: "no-pull" });
     expect(screen.getByTestId("unnoted").textContent).toContain("The disk is full.");

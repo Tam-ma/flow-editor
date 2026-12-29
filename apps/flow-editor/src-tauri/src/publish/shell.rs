@@ -92,6 +92,11 @@ impl Stop {
         self.0.lock().unwrap().asked
     }
 
+    /// Whether it cannot be stopped any more, for something may be sent.
+    pub fn is_late(&self) -> bool {
+        self.0.lock().unwrap().late
+    }
+
     /// From here on it cannot be stopped; refused when it was already.
     pub fn too_late(&self) -> Result<(), End> {
         let mut now = self.0.lock().unwrap();

@@ -1278,6 +1278,94 @@ fn a_note_that_was_changed_during_a_publish_is_neither_written_over_nor_removed(
     }
 }
 
+/// A publish whose request GitHub never answers, and what `meanwhile` does while that is on its way.
+fn unanswered(name: &str, meanwhile: impl Fn(&World, &str, &Plan)) -> (World, Plan, State) {
+    let w = World::new(name);
+    w.noted(&w.publisher);
+    fs::write(w.gh("refuses"), "connection reset").unwrap();
+    let (job, plan) = w.asked();
+    fs::write(w.gh("pause"), "POST").unwrap();
+    w.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
+    w.paused();
+    meanwhile(&w, job, &plan);
+    let _ = fs::remove_file(w.gh("pause"));
+    let state = w.rest(job);
+    (w, plan, state)
+}
+
+/// Whether the next editor still refuses the same version.
+fn is_held(w: &World) -> bool {
+    let next = w.restarted();
+    starts(&next.publisher, next.setup(), next.request()).is_err()
+}
+
+#[test]
+fn a_note_that_went_away_before_an_answer_was_lost_is_written_again() {
+    let (w, plan, state) = unanswered("gone-unanswered", |w, _, plan| {
+        fs::remove_file(w.left(&plan.commit)).unwrap();
+    });
+    let State::Failed { fate, unnoted, .. } = state else {
+        panic!("{state:?}")
+    };
+    assert_eq!((fate, unnoted), (Fate::Unknown, None));
+    let note = w.publisher.unfinished().remove(0);
+    assert_eq!((&note.name, note.never), (&plan.commit, None));
+    assert!(is_held(&w));
+}
+
+#[test]
+fn a_note_that_was_replaced_before_an_answer_was_lost_stays_and_is_told_of() {
+    let (w, plan, state) = unanswered("replaced-unanswered", |w, _, plan| {
+        let next = w.unfinished().join("next");
+        fs::write(&next, "changed").unwrap();
+        fs::rename(next, w.left(&plan.commit)).unwrap();
+    });
+    let State::Failed { fate, unnoted, .. } = state else {
+        panic!("{state:?}")
+    };
+    assert_eq!(fate, Fate::Unknown);
+    let why = unnoted.expect("it is told").why;
+    assert!(why.contains("was changed since it was written"), "{why}");
+    assert_eq!(fs::read(w.left(&plan.commit)).unwrap(), b"changed");
+}
+
+#[cfg(unix)]
+#[test]
+fn says_when_a_note_is_gone_and_cannot_be_written_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let allow = |w: &World, mode| {
+        fs::set_permissions(w.unfinished(), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let (w, _, state) = unanswered("gone-for-good", |w, _, plan| {
+        fs::remove_file(w.left(&plan.commit)).unwrap();
+        allow(w, 0o500);
+    });
+    allow(&w, 0o700);
+    let State::Failed { fate, unnoted, .. } = state else {
+        panic!("{state:?}")
+    };
+    assert_eq!(fate, Fate::Unknown);
+    assert!(unnoted.is_some_and(|u| !u.unsure));
+}
+
+#[test]
+fn a_publish_that_is_stopped_on_its_way_to_github_leaves_its_note() {
+    let (w, _, state) = unanswered("stopped-on-its-way", |w, _, plan| {
+        fs::remove_file(w.left(&plan.commit)).unwrap();
+        // As at the end of the editor, when it takes too long.
+        w.publisher.stop(std::time::Duration::from_millis(50));
+    });
+    // The branch is on GitHub, so it did not leave nothing behind.
+    assert!(
+        matches!(&state, State::Failed { fate, unnoted: None, .. } if *fate == Fate::Unknown),
+        "{state:?}"
+    );
+    assert_eq!(w.publisher.unfinished().len(), 1);
+    assert!(is_held(&w));
+}
+
 #[test]
 fn a_note_of_an_earlier_version_in_another_spelling_holds_every_publish() {
     for (place, dir, name) in [
