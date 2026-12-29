@@ -94,10 +94,11 @@ const release: ReleaseHost = {
   download: (progress) => {
     const channel = new Channel<number | null>();
     channel.onmessage = progress;
-    return call<void>("release_download", { progress: channel });
+    return call<Release>("release_download", { progress: channel });
   },
-  reserve: () => call<string>("release_reserve"),
-  restart: (token, nothingUnsaved) => call<void>("release_restart", { token, nothingUnsaved }),
+  reserve: (token) => call<Release | null>("release_reserve", { token }),
+  restart: (token, version, nothingUnsaved) =>
+    call<void>("release_restart", { token, version, nothingUnsaved }),
   unreserve: (token) => call<void>("release_unreserve", { token }),
   firstRun: () => call<boolean>("release_first_run"),
   sawFirstRun: () => call<void>("release_saw_first_run"),

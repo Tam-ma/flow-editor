@@ -1,5 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync, type KeyObject, randomBytes, sign } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,6 +105,8 @@ function makeMockGitHub(options: {
   annotatedTag?: boolean;
   existingReleases?: GitHubRelease[];
   latestResponse?: () => Response;
+  /** Says yes to new notes, and keeps the old ones. */
+  keepsNotes?: boolean;
   onRequest?: (method: string, url: string, state: MockState) => void;
 }) {
   const assetBytes = new Map<number, Buffer>();
@@ -185,6 +188,7 @@ function makeMockGitHub(options: {
           const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
           log.push({ method, url, body });
           if (typeof body.draft === "boolean") found.draft = body.draft;
+          if (typeof body.body === "string" && !options.keepsNotes) found.body = body.body;
           return jsonResponse(200, found);
         }
       }
@@ -400,7 +404,11 @@ describe("publishRelease", () => {
     expect(state.releases[0]?.target_commitish).toBe(SHA);
     expect(state.releases[0]?.assets.map((a) => a.name).sort()).toEqual([...RELEASE_FILES].sort());
     const patch = state.log.find((e) => e.method === "PATCH");
-    expect(patch?.body).toEqual({ draft: false, make_latest: "true" });
+    expect(patch?.body).toEqual({
+      draft: false,
+      make_latest: "true",
+      body: state.releases[0]?.body,
+    });
   });
 
   it("resumes an owned workflow draft, clears stale assets by ID, and marks Latest false when a newer release exists", async () => {
@@ -429,8 +437,74 @@ describe("publishRelease", () => {
       true,
     );
     expect(state.releases[0]?.assets.map((a) => a.name).sort()).toEqual([...RELEASE_FILES].sort());
-    const patch = state.log.find((e) => e.method === "PATCH");
-    expect(patch?.body).toEqual({ draft: false, make_latest: "false" });
+    // Its page says the notes of this run, as `latest.json` does, before anything is uploaded.
+    const notes = `Release v0.2.0 notes.\n\n${WORKFLOW_DRAFT_MARKER}`;
+    expect(state.releases[0]?.body).toBe(notes);
+    const patches = state.log.filter((e) => e.method === "PATCH");
+    expect(patches.map((e) => e.body)).toEqual([
+      { body: notes },
+      { draft: false, body: notes, make_latest: "false" },
+    ]);
+    const first = (method: string) => state.log.findIndex((e) => e.method === method);
+    expect(first("PATCH")).toBeLessThan(first("POST"));
+  });
+
+  it("leaves the notes of a resumed draft that has them, also with other line ends", async () => {
+    const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
+    const body = `Release v0.2.0 notes.\r\n\r\n${WORKFLOW_DRAFT_MARKER}`;
+    const { client, state } = makeMockGitHub({ existingReleases: [makeDraft({ body })] });
+    const run = { client, tag: "v0.2.0", expectedSha: SHA, assetsDir, notesFile };
+    await publishRelease({ ...run, pubkey: KEY.pub });
+    expect(state.log.filter((e) => e.method === "PATCH")).toHaveLength(1);
+  });
+
+  it("publishes nothing when the notes change before the end", async () => {
+    const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
+    const { client, state } = makeMockGitHub({
+      onRequest(method, url, st) {
+        if (method !== "GET" || !url.endsWith("/releases/latest")) return;
+        st.releases[0]!.body = `Something else.\n\n${WORKFLOW_DRAFT_MARKER}`;
+      },
+    });
+    const run = { client, tag: "v0.2.0", expectedSha: SHA, assetsDir, notesFile };
+    await expect(publishRelease({ ...run, pubkey: KEY.pub })).rejects.toThrow(/notes .* changed/);
+    expect(state.releases[0]?.draft).toBe(true);
+  });
+
+  it("publishes its own notes, also when they change after the last look", async () => {
+    const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
+    const { client, state } = makeMockGitHub({
+      onRequest(method, _url, st) {
+        if (method === "PATCH") st.releases[0]!.body = "Something else.";
+      },
+    });
+    const run = { client, tag: "v0.2.0", expectedSha: SHA, assetsDir, notesFile };
+    await publishRelease({ ...run, pubkey: KEY.pub });
+    expect(state.releases[0]).toMatchObject({
+      draft: false,
+      body: `Release v0.2.0 notes.\n\n${WORKFLOW_DRAFT_MARKER}`,
+    });
+  });
+
+  it("takes a file of notes with other line ends", async () => {
+    const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
+    writeFileSync(notesFile, "one\r\ntwo\r\n");
+    const { client, state } = makeMockGitHub({ existingReleases: [makeDraft()] });
+    const run = { client, tag: "v0.2.0", expectedSha: SHA, assetsDir, notesFile };
+    await publishRelease({ ...run, pubkey: KEY.pub });
+    expect(state.releases[0]?.body).toBe(`one\ntwo\n\n${WORKFLOW_DRAFT_MARKER}`);
+  });
+
+  it("uploads and publishes nothing when a resumed draft does not take the notes", async () => {
+    const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
+    const { client, state } = makeMockGitHub({
+      existingReleases: [makeDraft()],
+      keepsNotes: true,
+    });
+    const run = { client, tag: "v0.2.0", expectedSha: SHA, assetsDir, notesFile };
+    await expect(publishRelease({ ...run, pubkey: KEY.pub })).rejects.toThrow(/take the notes/);
+    expect(state.log.some((e) => e.method === "POST")).toBe(false);
+    expect(state.releases[0]?.draft).toBe(true);
   });
 
   it("refuses a manually created draft even when its body carries the workflow marker", async () => {
@@ -483,7 +557,9 @@ describe("publishRelease", () => {
     ).rejects.toThrow(/draft/i);
 
     expect(uploads).toBe(1);
-    expect(state.log.some((e) => e.method === "PATCH")).toBe(false);
+    // It was given its notes before, and is not touched any more.
+    const patches = state.log.filter((e) => e.method === "PATCH");
+    expect(patches.map((e) => Object.keys(e.body as object))).toEqual([["body"]]);
   });
 
   it("aborts without publishing if the tag moves mid-publish before finalization", async () => {
@@ -784,6 +860,83 @@ describe("publishRelease", () => {
     expect(state.releases[0]?.draft).toBe(true);
   });
 });
+
+/** The step itself runs, as it stands in the workflow. The runners that have no bash don't run it. */
+describe.skipIf(process.platform === "win32")(
+  "the notes of a release, as release.yml makes them",
+  () => {
+    const workflow = readFileSync(join(ROOT, ".github/workflows/release.yml"), "utf8");
+    const step = workflow.slice(workflow.indexOf("- name: the notes\n"));
+    const script = step
+      .slice(step.indexOf("run: |\n") + "run: |\n".length)
+      .split("\n")
+      .slice(0, -1);
+    const end = script.findIndex((l) => l !== "" && !l.startsWith("          "));
+    const run = script.slice(0, end).map((l) => l.slice(10));
+
+    /** A made-up repository with a tag and two commits after it, and the notes made in it. */
+    function make(written: string | null, event = "push") {
+      const dir = mkdtempSync(join(tmpdir(), "fe-notes-"));
+      dirs.push(dir);
+      const git = (...args: string[]) =>
+        execFileSync(
+          "git",
+          [
+            "-c",
+            "user.name=a",
+            "-c",
+            "user.email=a@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            ...args,
+          ],
+          { cwd: dir, encoding: "utf8" },
+        ).trim();
+      git("init", "-q");
+      git("commit", "-q", "--allow-empty", "-m", "Before the last release");
+      git("-c", "tag.gpgsign=false", "tag", "v0.1.0");
+      git("commit", "-q", "--allow-empty", "-m", "Draw the arrows");
+      git("commit", "-q", "--allow-empty", "-m", "Say why it waits");
+      if (written !== null) {
+        const notes = join(dir, "apps/flow-editor/release-notes");
+        mkdirSync(notes, { recursive: true });
+        writeFileSync(join(notes, "v0.2.0.md"), written);
+      }
+      execFileSync("bash", ["-c", run.join("\n")], {
+        cwd: dir,
+        stdio: "pipe",
+        env: { ...process.env, TAG: "v0.2.0", EVENT: event, GITHUB_SHA: git("rev-parse", "HEAD") },
+      });
+      return readFileSync(join(dir, "notes.md"), "utf8");
+    }
+
+    it("are what the file of this tag says", () => {
+      expect(run[0]).toBe("set -euo pipefail");
+      expect(make("# Made up\n\nWhat is new.\n")).toBe("# Made up\n\nWhat is new.\n");
+    });
+
+    it("are the commits since the last release without such a file", () => {
+      expect(make(null)).toBe(
+        "Tamma Flow Editor v0.2.0.\n\n- Say why it waits\n- Draw the arrows\n",
+      );
+    });
+
+    it("are not made from a file that says nothing", () => {
+      let ended: { status?: number; stdout?: Buffer } = {};
+      try {
+        make(" \n\n");
+      } catch (e) {
+        ended = e as typeof ended;
+      }
+      expect(ended.status).toBe(1);
+      expect(String(ended.stdout)).toContain("v0.2.0.md says nothing");
+    });
+
+    it("are made up in a dry run, whatever the file says", () => {
+      expect(make("What is new.\n", "pull_request")).toContain("Made-up notes of a dry run");
+    });
+  },
+);
 
 describe("release.yml hardening", () => {
   const workflow = readFileSync(join(ROOT, ".github/workflows/release.yml"), "utf8");

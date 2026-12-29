@@ -44,7 +44,8 @@ export class MemoryRelease implements ReleaseHost {
   private found: Release | null = null;
   /** What was downloaded, and stays ready until a newer one is. */
   private downloaded: Release | null = null;
-  private tokens = 0;
+  /** The tokens that were let go of: none of them holds any more. */
+  private readonly over = new Set<string>();
 
   constructor(seed: MemoryReleaseSeed = {}) {
     this.own = seed.version ?? "0.1.0";
@@ -93,29 +94,33 @@ export class MemoryRelease implements ReleaseHost {
     for (const p of [0, 40, 100]) progress(p);
     this.fail("download");
     this.downloaded = found;
+    return found;
   }
 
-  async reserve() {
+  async reserve(token: string) {
+    if (this.over.has(token)) throw new HostError("invalid", "this restart was stopped");
     if (!this.downloaded) throw new HostError("missing", "the update is not downloaded");
     if (this.reserved) throw new HostError("busy", "a restart is under way");
     if (this.busy) throw new HostError("busy", this.busy);
-    this.reserved = `hold-${++this.tokens}`;
-    return this.reserved;
+    this.reserved = token;
+    return this.downloaded;
   }
 
-  async restart(token: string, nothingUnsaved: boolean) {
+  async restart(token: string, version: string, nothingUnsaved: boolean) {
     if (!this.reserved || token !== this.reserved)
       throw new HostError("invalid", "no restart was asked for");
     this.reserved = null;
     if (!nothingUnsaved) throw new HostError("busy", "there are unsaved changes");
     const downloaded = this.downloaded;
     if (!downloaded) throw new Error("no update was downloaded");
+    if (downloaded.version !== version) throw new HostError("busy", "a newer version is ready");
     this.fail("restart");
     this.restarts++;
     this.restarted.push(downloaded.version);
   }
 
   async unreserve(token: string) {
+    this.over.add(token);
     if (token === this.reserved) this.reserved = null;
   }
 

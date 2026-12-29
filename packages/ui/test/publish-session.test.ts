@@ -11,6 +11,7 @@ import { HostError } from "../src/host.ts";
 import type { MemoryHost } from "../src/memoryHost.ts";
 import { type PublishSource, requestOf, useChoices } from "../src/publish/candidates.ts";
 import type {
+  OpenPoint,
   PublishNote,
   PublishNotes,
   PublishRequest,
@@ -19,7 +20,13 @@ import type {
 } from "../src/publish/host.ts";
 import { cleanReview, MemoryPublisher, noteOf } from "../src/publish/memoryPublisher.ts";
 import { answersOf, withReasons } from "../src/publish/review.ts";
-import { EVERY_MS, LOOK_MS, PublishSession, useProgress } from "../src/publish/session.ts";
+import {
+  EVERY_MS,
+  LOOK_MS,
+  PublishSession,
+  useOpenPoints,
+  useProgress,
+} from "../src/publish/session.ts";
 import { type SourceDef, sourceOf } from "../src/sources.ts";
 import { flow, LOCAL, ROOT, seeded } from "./flows-app.tsx";
 
@@ -464,6 +471,46 @@ describe("a publish", () => {
       await told;
       expect(s.getState()).toMatchObject({ telling: true, sent: true, refused: null });
     }
+  });
+
+  it("reads what must be fixed once a publish it doesn't follow is over, also when looks overlap", async () => {
+    const { host, s } = session();
+    const looks: ((busy: boolean) => void)[] = [];
+    host.unfinished = () =>
+      new Promise((done) => looks.push((busy) => done({ busy, sure: true, notes: [] })));
+    const answer = async (at: number, busy: boolean) => {
+      await waitFor(() => expect(looks.length).toBeGreaterThan(at));
+      await act(async () => looks[at]?.(busy));
+    };
+    renderHook(() => useOpenPoints(s));
+    const points = vi.spyOn(host, "openPoints");
+    void s.refresh();
+    await answer(0, true);
+    expect(s.goesOn()).toBe(true);
+    // The person comes back while the next look is on its way: nobody knows how far it is.
+    await waitFor(() => expect(looks.length).toBe(2));
+    void s.refresh();
+    await answer(1, true);
+    expect(s.goesOn()).toBe(false);
+    expect(points).not.toHaveBeenCalled();
+    await answer(2, false);
+    await waitFor(() => expect(points).toHaveBeenCalledOnce());
+  });
+
+  it("reads what is to be fixed again when it hears for the first time that none goes on", async () => {
+    const { host, s } = session();
+    const point = { file: "a.json", place: "", message: "fix this" } as OpenPoint;
+    const points = vi.spyOn(host, "openPoints").mockResolvedValue([point]);
+    let answer = (_: PublishNotes) => {};
+    host.unfinished = () => new Promise((done) => (answer = done));
+    renderHook(() => useOpenPoints(s));
+    void s.refresh();
+    await waitFor(() => expect(s.getPoints().all).toEqual([point]));
+    // The publish that fixed it ended after they were read, and before the host was at none.
+    points.mockResolvedValue([]);
+    await act(async () => answer({ busy: false, sure: true, notes: [] }));
+    await waitFor(() => expect(s.getPoints().all).toEqual([]));
+    expect(points).toHaveBeenCalledTimes(2);
   });
 
   it("is no longer listed once its note was forgotten, whatever the list says or doesn't", async () => {

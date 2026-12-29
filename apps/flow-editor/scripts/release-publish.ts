@@ -99,6 +99,11 @@ async function apiJson<T>(
   return (await parseJsonBody(res, `GitHub API ${method} ${path}`)) as T;
 }
 
+const plain = (text: string): string => text.replaceAll("\r\n", "\n");
+
+/** Whether its page says this. GitHub may give the text back with its own line ends. */
+const says = (release: GitHubRelease, body: string): boolean => plain(release.body ?? "") === body;
+
 /**
  * Validates that an existing release is a draft owned by this workflow for `expectedTag` and
  * `expectedSha`. Throws with a specific reason if any ownership or state invariant does not hold.
@@ -386,7 +391,7 @@ function assertDraftAssetsMatch(
  * 1. Validates the local asset directory against `pubkey` and `SHA256SUMS.txt`.
  * 2. Verifies `refs/tags/<tag>` resolves to `expectedSha`.
  * 3. Creates a new workflow draft (with `target_commitish: expectedSha`) or resumes only a
- *    verified workflow-owned draft, clearing any stale draft assets by ID.
+ *    verified workflow-owned draft, giving it these notes and clearing any stale draft assets by ID.
  * 4. Re-verifies `refs/tags/<tag>` and draft state before every upload (never `--clobber`).
  * 5. Downloads every uploaded asset by ID, verifies sizes/digests/manifest/signatures.
  * 6. Computes `make_latest` strictly from `/releases/latest` (404 -> `"true"`, 200 -> semver
@@ -417,17 +422,17 @@ export async function publishRelease(
     throw new Error(`found ${existing.length} existing releases for ${tag}; refusing to publish`);
   }
 
+  const body = `${plain(readFileSync(notesFile, "utf8")).trimEnd()}\n\n${marker}`;
   let release: GitHubRelease;
   if (existing.length === 1) {
     release = existing[0]!;
     assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
   } else {
-    const notes = readFileSync(notesFile, "utf8").trimEnd();
     release = await apiJson<GitHubRelease>(client, "POST", `/repos/${client.repo}/releases`, {
       tag_name: tag,
       target_commitish: expectedSha,
       name: `Tamma Flow Editor ${tag}`,
-      body: `${notes}\n\n${marker}`,
+      body,
       draft: true,
       prerelease: false,
     });
@@ -436,9 +441,18 @@ export async function publishRelease(
 
   const releaseId = release.id;
 
-  // 4. Clear any stale assets from a resumed draft after re-verifying draft ownership/state.
+  // 4. Give a resumed draft these notes and clear its stale assets, after re-verifying draft
+  // ownership/state. Its page then says what `latest.json` says, which was made anew.
   release = await getReleaseById(client, releaseId);
   assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
+  if (!says(release, body)) {
+    const path = `/repos/${client.repo}/releases/${releaseId}`;
+    release = await apiJson<GitHubRelease>(client, "PATCH", path, { body });
+    assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
+    if (!says(release, body)) {
+      throw new Error(`release ${releaseId} (${tag}) did not take the notes`);
+    }
+  }
   for (const stale of release.assets) {
     release = await getReleaseById(client, releaseId);
     assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
@@ -514,16 +528,19 @@ export async function publishRelease(
   const makeLatest: "true" | "false" =
     currentLatest === null || marksLatest(tag, currentLatest) ? "true" : "false";
 
-  // 9. Re-verify tag SHA, draft ownership/tag_name, and exact uploaded asset set immediately
-  // before publishing.
+  // 9. Re-verify tag SHA, draft ownership/tag_name, notes, and exact uploaded asset set
+  // immediately before publishing.
   await verifyTagPointsToSha(client, tag, expectedSha);
   release = await getReleaseById(client, releaseId);
   assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
+  if (!says(release, body)) throw new Error(`the notes of release ${releaseId} (${tag}) changed`);
   assertDraftAssetsMatch(release, expectedFiles, localFiles, uploadedAssets, digestObserved);
 
-  // 10. Publish by numeric release ID.
+  // 10. Publish by numeric release ID, with the notes of this run: whatever they were changed to
+  // since the last look, these are what goes out.
   await apiJson<GitHubRelease>(client, "PATCH", `/repos/${client.repo}/releases/${releaseId}`, {
     draft: false,
+    body,
     make_latest: makeLatest,
   });
 

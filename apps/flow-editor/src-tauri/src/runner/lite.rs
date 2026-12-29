@@ -1965,6 +1965,7 @@ exit 3"#,
             .args(["-axEww", "-o", "command"])
             .output()
             .unwrap();
+        assert!(out.status.success(), "ps didn't say what is there");
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         text.lines().filter(|l| l.contains(of)).count()
     }
@@ -2010,7 +2011,7 @@ exit 3"#,
             .args(["-NoProfile", "-Command"])
             .arg(
                 "Get-CimInstance Win32_Process | \
-                 Select-Object ProcessId,ParentProcessId,CreationDate,CommandLine | \
+                 Select-Object ProcessId,ParentProcessId,CreationDate,Name,CommandLine | \
                  ConvertTo-Json -Compress",
             )
             .output()
@@ -2035,9 +2036,16 @@ exit 3"#,
         fn len(&self) -> usize {
             self.0.len()
         }
-        fn left(&self) -> usize {
-            let now: BTreeSet<_> = all_processes().iter().map(key).collect();
-            self.0.intersection(&now).count()
+        /// Those that are still there.
+        fn list(&self) -> Vec<String> {
+            let all = all_processes();
+            let left = all.iter().filter(|p| self.0.contains(&key(p)));
+            left.map(|p| {
+                let runs = script(p["CommandLine"].as_str().unwrap_or_default());
+                let (id, of, name) = (&p["ProcessId"], &p["ParentProcessId"], &p["Name"]);
+                format!("{id} of {of}: {name} {runs}")
+            })
+            .collect()
         }
     }
 
@@ -2052,9 +2060,47 @@ exit 3"#,
         fn len(&self) -> usize {
             self.1
         }
-        fn left(&self) -> usize {
-            processes(&self.0)
+        /// Those that are still there.
+        fn list(&self) -> Vec<String> {
+            let out = std::process::Command::new("ps")
+                .args(["-axEww", "-o", "pid=,ppid=,stat=,command="])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "ps didn't say what is there");
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            let left = text.lines().filter(|l| l.contains(&self.0));
+            left.map(|l| {
+                let start: Vec<_> = l.split_whitespace().take(3).collect();
+                format!("{}: {}", start.join(" "), script(l))
+            })
+            .collect()
         }
+    }
+
+    /// Which of the known scripts a command line runs, to tell one Node from another. The name comes
+    /// from here and never from the line: there may be a secret in it, or in the environment behind.
+    #[cfg(any(target_os = "macos", windows))]
+    fn script(line: &str) -> &'static str {
+        let mut names = line
+            .split_whitespace()
+            .map(|w| w.trim_matches('"').rsplit(['/', '\\']).next());
+        names
+            .find_map(|n| SCRIPTS.into_iter().find(|s| n == Some(s)))
+            .unwrap_or("no known script")
+    }
+
+    /// Lite's own worker, and those of its wrangler.
+    #[cfg(any(target_os = "macos", windows))]
+    const SCRIPTS: [&str; 3] = ["index.js", "wrangler.js", "cli.js"];
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn nothing_of_a_command_line_is_told_but_a_known_script() {
+        let line = "7 1 S /a/node /b/bin/wrangler.js dev --header \"A: Bearer private.js\"";
+        assert_eq!(script(line), "wrangler.js");
+        assert_eq!(script("node.exe \"C:\\d\\cli.js\" --key k.js"), "cli.js");
+        let line = "node --header \"A: Bearer private.js\" /b/other.mjs K=/x/s.js";
+        assert_eq!(script(line), "no known script");
     }
 
     /// The folders of this process's runs that are still there, a little after their end: a
@@ -2347,11 +2393,19 @@ exit 3"#,
         let there = seen.len();
         let began = Instant::now();
         runner.stop_run(run).unwrap();
-        let left = seen.left();
+        let still = seen.list();
+        let left = still.len();
         eprintln!(
             "stopped at a pause: {there} processes, then {left}, in {:.1} s",
             began.elapsed().as_secs_f32()
         );
+        if left > 0 {
+            // It fails below. Once it did so on a build computer, and nothing said which process
+            // it was, and whether it was only on its way out.
+            eprintln!("still there: {still:#?}");
+            std::thread::sleep(Duration::from_secs(5));
+            eprintln!("and 5 s later: {:#?}", seen.list());
+        }
         assert!(there > 2 && left == 0);
         drop(runner);
         assert_eq!(folders_left(&mine), 0);

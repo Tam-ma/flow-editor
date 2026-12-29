@@ -1621,9 +1621,12 @@ describe("the note of a publish", () => {
     await until("going-on");
     expect(screen.queryByTestId("publish-check")).toBe(null);
     // GitHub's answer was lost.
+    const points = vi.spyOn(host.publisher, "openPoints");
     await host.publisher.read(job);
     await until("noted");
     expect(screen.queryByTestId("going-on")).toBe(null);
+    // This window didn't know that publish, but what must still be fixed may be another list now.
+    expect(points).toHaveBeenCalled();
     expect(screen.getByTestId("note").textContent).toContain("doesn't know how this publish ended");
     expect(label()).toBe("Look on GitHub…");
   });
@@ -2373,9 +2376,9 @@ describe("the note of a publish", () => {
     expect(files).toEqual([
       `DetailsIts file is publishes/${"c".repeat(40)}.json.`,
       `DetailsIts file is publishes/${"d".repeat(40)}.json.`,
-      "DetailsIts file is merges/5.json.",
-      // Its branch says which one it is.
-      null,
+      "DetailsIts file is merges/5.json. Pull request #5.",
+      // Its branch may be named like another one.
+      `DetailsIts file is publishes/${"e".repeat(40)}.json.`,
     ]);
     fireEvent.click(within(lines[1]!).getByRole("button", { name: "Forget" }));
     await waitFor(() => expect(screen.getAllByTestId("earlier-note")).toHaveLength(3));

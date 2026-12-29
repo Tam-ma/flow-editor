@@ -14,8 +14,10 @@
 
 use crate::flows::{ErrorKind, HostError};
 use serde::Serialize;
+use std::collections::HashSet;
 use std::hash::{BuildHasher, Hasher};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State, Url};
@@ -30,7 +32,40 @@ pub const RELEASES: &str = "https://github.com/Tam-ma/flow-editor/releases/downl
 pub struct Pending {
     found: Mutex<Option<Update>>,
     ready: Mutex<Option<(Update, Vec<u8>)>>,
-    hold: Mutex<Option<String>>,
+    hold: Mutex<Hold>,
+    /// Only the last look for a release says what is found, and only the last download becomes
+    /// ready: an answer may come late, also to a page that is gone.
+    looks: Last,
+    downloads: Last,
+}
+
+/// Counts what may overtake each other, so that only the last one that began counts.
+#[derive(Default)]
+struct Last(AtomicU64);
+
+impl Last {
+    /// One begins, and those before it are given up; its number.
+    fn begin(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Refused when it is not the last one any more. Asked while what it writes to is locked.
+    fn check(&self, number: u64) -> Result<(), HostError> {
+        if self.0.load(Ordering::SeqCst) == number {
+            Ok(())
+        } else {
+            Err(busy("this was asked for again since"))
+        }
+    }
+}
+
+#[derive(Default)]
+struct Hold {
+    /// The token of the restart that holds the work.
+    now: Option<String>,
+    /// Those that were let go of. None of them holds any more, also when it is asked for only
+    /// afterwards: a call may arrive late.
+    over: HashSet<String>,
 }
 
 /// Work of the host that a restart would lose, and that it holds off.
@@ -64,11 +99,18 @@ fn busy(why: impl Into<String>) -> HostError {
 }
 
 impl Pending {
-    /// Holds all of `work` for a restart into what is ready, and gives the token of the hold.
-    /// Refused while a restart is under way, nothing is ready, or some work is.
-    pub fn reserve(&self, ready: bool, work: &[&dyn Holds]) -> Result<String, HostError> {
+    /// Holds all of `work` for a restart into what is ready, by the token the page gives: it can
+    /// let go of the hold also when this answer never reaches it. Refused while a restart is
+    /// under way, nothing is ready, or some work is.
+    pub fn reserve(&self, token: &str, ready: bool, work: &[&dyn Holds]) -> Result<(), HostError> {
         let mut hold = self.hold.lock().unwrap();
-        if hold.is_some() {
+        if hold.over.contains(token) {
+            return Err(HostError::new(
+                ErrorKind::Invalid,
+                "this restart was stopped",
+            ));
+        }
+        if hold.now.is_some() {
             return Err(busy("a restart is under way"));
         }
         if !ready {
@@ -83,9 +125,8 @@ impl Pending {
                 return Err(busy(why));
             }
         }
-        let token = token();
-        *hold = Some(token.clone());
-        Ok(token)
+        hold.now = Some(token.into());
+        Ok(())
     }
 
     /// The restart goes on: only with the token of the hold, and the page's word that nothing
@@ -97,13 +138,13 @@ impl Pending {
         work: &[&dyn Holds],
     ) -> Result<(), HostError> {
         let mut hold = self.hold.lock().unwrap();
-        if hold.as_deref() != Some(token) {
+        if hold.now.as_deref() != Some(token) {
             return Err(HostError::new(
                 ErrorKind::Invalid,
                 "no restart was asked for",
             ));
         }
-        *hold = None;
+        hold.now = None;
         if !nothing_unsaved {
             work.iter().for_each(|w| w.let_go());
             return Err(busy("there are unsaved changes"));
@@ -131,18 +172,21 @@ impl Pending {
         install().inspect_err(|_| work.iter().for_each(|w| w.let_go()))
     }
 
-    /// Lets go of the hold of this token, if it is the one.
+    /// Lets go of the hold of this token, if it is the one. From now on it can't hold any more.
     pub fn unreserve(&self, token: &str, work: &[&dyn Holds]) {
         let mut hold = self.hold.lock().unwrap();
-        if hold.as_deref() == Some(token) {
-            *hold = None;
+        hold.over.insert(token.into());
+        if hold.now.as_deref() == Some(token) {
+            hold.now = None;
             work.iter().for_each(|w| w.let_go());
         }
     }
 
-    /// Lets go of any hold: the page that asked for it is gone.
+    /// Lets go of any hold and gives up any look and download: the page that asked is gone.
     pub fn forget(&self, work: &[&dyn Holds]) {
-        if self.hold.lock().unwrap().take().is_some() {
+        self.looks.begin();
+        self.downloads.begin();
+        if self.hold.lock().unwrap().now.take().is_some() {
             work.iter().for_each(|w| w.let_go());
         }
     }
@@ -171,6 +215,15 @@ pub(crate) fn token() -> String {
 pub struct Release {
     version: String,
     notes: Option<String>,
+}
+
+impl Release {
+    fn of(update: &Update) -> Release {
+        Release {
+            version: update.version.clone(),
+            notes: update.body.clone().filter(|b| !b.trim().is_empty()),
+        }
+    }
 }
 
 fn io(e: impl std::fmt::Display) -> HostError {
@@ -247,6 +300,7 @@ pub async fn release_check<R: Runtime>(
     pending: State<'_, Pending>,
 ) -> Result<Option<Release>, HostError> {
     updates_on()?;
+    let number = pending.looks.begin();
     let update = app.updater().map_err(io)?.check().await.map_err(io)?;
     if let Some(u) = update.as_ref().filter(|u| !from_releases(&u.download_url)) {
         return Err(HostError::new(
@@ -257,21 +311,21 @@ pub async fn release_check<R: Runtime>(
             ),
         ));
     }
-    let release = update.as_ref().map(|u| Release {
-        version: u.version.clone(),
-        notes: u.body.clone().filter(|b| !b.trim().is_empty()),
-    });
-    *pending.found.lock().unwrap() = update;
+    let release = update.as_ref().map(Release::of);
+    let mut found = pending.found.lock().unwrap();
+    pending.looks.check(number)?;
+    *found = update;
     Ok(release)
 }
 
-/// Downloads the release found, and checks its signature; tells how far it has come, in percent
-/// (none while the size is not known). What was ready before stays ready until this one is.
+/// Downloads the release found, checks its signature, and says which one it was; tells how far it has come, in percent
+/// (none while the size is not known). What was ready before stays ready until this one is. If
+/// another download begins, or the page loads again, this one is given up.
 #[tauri::command]
 pub async fn release_download(
     pending: State<'_, Pending>,
     progress: Channel<Option<u64>>,
-) -> Result<(), HostError> {
+) -> Result<Release, HostError> {
     updates_on()?;
     let update = pending
         .found
@@ -279,12 +333,16 @@ pub async fn release_download(
         .unwrap()
         .clone()
         .ok_or_else(|| HostError::new(ErrorKind::Missing, "no update was found"))?;
+    let number = pending.downloads.begin();
     let bytes = update
         .download(percent(progress), || {})
         .await
         .map_err(io)?;
-    *pending.ready.lock().unwrap() = Some((update, bytes));
-    Ok(())
+    let mut ready = pending.ready.lock().unwrap();
+    pending.downloads.check(number)?;
+    let release = Release::of(&update);
+    *ready = Some((update, bytes));
+    Ok(release)
 }
 
 /// Sends the percent only when it changes.
@@ -324,15 +382,21 @@ pub fn forget<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-/// Holds the host's work for a restart into what is downloaded; the token of the hold. Refused
-/// (`busy`) while a run or a publish is under way.
+/// Holds the host's work for a restart into what is downloaded, by the page's `token`, and tells
+/// what that is: the page may know of another. Refused (`busy`) while a run or a publish is under
+/// way.
 #[tauri::command]
 pub fn release_reserve<R: Runtime>(
     app: AppHandle<R>,
     pending: State<'_, Pending>,
-) -> Result<String, HostError> {
+    token: String,
+) -> Result<Option<Release>, HostError> {
     updates_on()?;
-    with_work(&app, |work| pending.reserve(pending.is_ready(), work))
+    with_work(&app, |work| {
+        pending.reserve(&token, pending.is_ready(), work)
+    })?;
+    let ready = pending.ready.lock().unwrap();
+    Ok(ready.as_ref().map(|(update, _)| Release::of(update)))
 }
 
 /// Lets go of the hold: the page found work a restart would lose.
@@ -348,8 +412,19 @@ pub fn release_unreserve<R: Runtime>(
     })
 }
 
-/// Installs what was downloaded and starts the new version: only with the token of the hold and
-/// the page's word, read with the page frozen, that nothing is unsaved. On Windows the installer
+/// Whether what is `ready` is the version that the person was told: a download in the background
+/// may have put a newer one in its place since.
+fn is_told(ready: &str, told: &str) -> Result<(), HostError> {
+    if ready == told {
+        Ok(())
+    } else {
+        Err(busy("a newer version is ready"))
+    }
+}
+
+/// Installs what was downloaded and starts the new version: only with the token of the hold, the
+/// version that the person was told and the page's word, read with the page frozen, that nothing
+/// is unsaved. On Windows the installer
 /// takes over and ends the editor; on macOS the app is replaced in place and started again. When
 /// the install fails, runs and publishes may start again.
 #[tauri::command]
@@ -357,6 +432,7 @@ pub async fn release_restart<R: Runtime>(
     app: AppHandle<R>,
     pending: State<'_, Pending>,
     token: String,
+    version: String,
     nothing_unsaved: bool,
 ) -> Result<(), HostError> {
     with_work(&app, |work| {
@@ -367,7 +443,10 @@ pub async fn release_restart<R: Runtime>(
                 .unwrap()
                 .as_ref()
                 .ok_or_else(|| HostError::new(ErrorKind::Missing, "the update is not downloaded"))
-                .and_then(|(update, bytes)| update.install(bytes).map_err(io))
+                .and_then(|(update, bytes)| {
+                    is_told(&update.version, &version)?;
+                    update.install(bytes).map_err(io)
+                })
         })
     })?;
     app.restart()
@@ -435,10 +514,14 @@ mod tests {
     fn a_restart_holds_all_the_work_or_none_and_says_what_is_under_way() {
         let (runs, publishes) = (Work::default(), Work::default());
         let pending = Pending::default();
-        let refused = pending.reserve(false, &[&runs, &publishes]).unwrap_err();
+        let refused = pending
+            .reserve("another", false, &[&runs, &publishes])
+            .unwrap_err();
         assert_eq!(refused.message, "the update is not downloaded");
         publishes.under_way.set(Some("a publish is under way"));
-        let refused = pending.reserve(true, &[&runs, &publishes]).unwrap_err();
+        let refused = pending
+            .reserve("another", true, &[&runs, &publishes])
+            .unwrap_err();
         assert_eq!(
             (refused.kind, &*refused.message),
             (ErrorKind::Busy, "a publish is under way")
@@ -446,13 +529,16 @@ mod tests {
         // What was held before the refusal is let go.
         assert!(!runs.held.get());
         publishes.under_way.set(None);
-        let token = pending.reserve(true, &[&runs, &publishes]).unwrap();
+        let token = "hold 1";
+        pending.reserve(token, true, &[&runs, &publishes]).unwrap();
         assert!(runs.held.get() && publishes.held.get());
-        let twice = pending.reserve(true, &[&runs, &publishes]).unwrap_err();
+        let twice = pending
+            .reserve("another", true, &[&runs, &publishes])
+            .unwrap_err();
         assert_eq!(twice.message, "a restart is under way");
         pending.unreserve("not the token", &[&runs, &publishes]);
         assert!(runs.held.get());
-        pending.unreserve(&token, &[&runs, &publishes]);
+        pending.unreserve(token, &[&runs, &publishes]);
         assert!(!runs.held.get() && !publishes.held.get());
     }
 
@@ -465,18 +551,20 @@ mod tests {
             (refused.kind, &*refused.message),
             (ErrorKind::Invalid, "no restart was asked for")
         );
-        let token = pending.reserve(true, &[&runs]).unwrap();
+        let token = "hold 2";
+        pending.reserve(token, true, &[&runs]).unwrap();
         assert!(pending.take("made up", true, &[&runs]).is_err());
-        let unsaved = pending.take(&token, false, &[&runs]).unwrap_err();
+        let unsaved = pending.take(token, false, &[&runs]).unwrap_err();
         assert_eq!(unsaved.kind, ErrorKind::Busy);
         assert!(!runs.held.get());
         // Spent: it goes on once.
-        assert!(pending.take(&token, true, &[&runs]).is_err());
-        let token = pending.reserve(true, &[&runs]).unwrap();
-        pending.take(&token, true, &[&runs]).unwrap();
+        assert!(pending.take(token, true, &[&runs]).is_err());
+        let token = "hold 3";
+        pending.reserve(token, true, &[&runs]).unwrap();
+        pending.take(token, true, &[&runs]).unwrap();
         // Still held: until the install fails, or the editor ends.
         assert!(runs.held.get());
-        assert!(pending.take(&token, true, &[&runs]).is_err());
+        assert!(pending.take(token, true, &[&runs]).is_err());
     }
 
     #[test]
@@ -486,29 +574,37 @@ mod tests {
         let fails = |why: &str| HostError::new(ErrorKind::Invalid, why);
         // The install can no longer be told (its uninstaller cannot be read): before the token is
         // even looked at, the hold goes.
-        let token = pending.reserve(true, &[&runs]).unwrap();
+        let token = "hold 4";
+        pending.reserve(token, true, &[&runs]).unwrap();
         let err = pending
-            .restart(&token, true, Err(fails("not installed")), &[&runs], || {
-                Ok(())
-            })
+            .restart(
+                token,
+                true,
+                Err(fails("not installed")),
+                &[&runs],
+                || Ok(()),
+            )
             .unwrap_err();
         assert_eq!(err.message, "not installed");
         assert!(!runs.held.get());
         // The install fails.
-        let token = pending.reserve(true, &[&runs]).unwrap();
+        let token = "hold 5";
+        pending.reserve(token, true, &[&runs]).unwrap();
         let err = pending
-            .restart(&token, true, Ok(()), &[&runs], || Err(fails("bad bytes")))
+            .restart(token, true, Ok(()), &[&runs], || Err(fails("bad bytes")))
             .unwrap_err();
         assert_eq!(err.message, "bad bytes");
         assert!(!runs.held.get());
         // Unsaved work.
-        let token = pending.reserve(true, &[&runs]).unwrap();
+        let token = "hold 6";
+        pending.reserve(token, true, &[&runs]).unwrap();
         assert!(pending
-            .restart(&token, false, Ok(()), &[&runs], || Ok(()))
+            .restart(token, false, Ok(()), &[&runs], || Ok(()))
             .is_err());
         assert!(!runs.held.get());
         // Each time the next restart can be asked for.
-        let token = pending.reserve(true, &[&runs]).unwrap();
+        let token = "hold 7";
+        pending.reserve(token, true, &[&runs]).unwrap();
         // Another's token lets go of nothing, and the hold stays the one it was.
         let installs = std::cell::Cell::new(0);
         let wrong = pending.restart(
@@ -524,7 +620,7 @@ mod tests {
         assert!(wrong.is_err());
         assert!(runs.held.get());
         pending
-            .restart(&token, true, Ok(()), &[&runs], || {
+            .restart(token, true, Ok(()), &[&runs], || {
                 installs.set(installs.get() + 1);
                 Ok(())
             })
@@ -535,13 +631,52 @@ mod tests {
     }
 
     #[test]
+    fn only_the_last_look_and_the_last_download_count() {
+        let pending = Pending::default();
+        for last in [&pending.looks, &pending.downloads] {
+            let first = last.begin();
+            assert!(last.check(first).is_ok());
+            let second = last.begin();
+            assert!(last.check(first).is_err());
+            assert!(last.check(second).is_ok());
+            // The page that asked for it is gone.
+            pending.forget(&[]);
+            assert!(last.check(second).is_err());
+        }
+    }
+
+    #[test]
+    fn only_the_version_that_was_told_is_installed() {
+        assert!(is_told("0.3.0", "0.3.0").is_ok());
+        let refused = is_told("0.4.0", "0.3.0").unwrap_err();
+        assert_eq!(
+            (refused.kind, &*refused.message),
+            (ErrorKind::Busy, "a newer version is ready")
+        );
+    }
+
+    #[test]
+    fn a_restart_that_was_let_go_of_does_not_hold_afterwards() {
+        let runs = Work::default();
+        let pending = Pending::default();
+        // It arrives only after it was let go of.
+        pending.unreserve("late", &[&runs]);
+        let refused = pending.reserve("late", true, &[&runs]).unwrap_err();
+        assert_eq!(refused.message, "this restart was stopped");
+        assert!(!runs.held.get());
+        // The next one holds.
+        pending.reserve("next", true, &[&runs]).unwrap();
+        assert!(runs.held.get());
+    }
+
+    #[test]
     fn a_page_that_loads_again_lets_go_of_its_hold() {
         let runs = Work::default();
         let pending = Pending::default();
-        pending.reserve(true, &[&runs]).unwrap();
+        pending.reserve("another", true, &[&runs]).unwrap();
         pending.forget(&[&runs]);
         assert!(!runs.held.get());
-        pending.reserve(true, &[&runs]).unwrap();
+        pending.reserve("another", true, &[&runs]).unwrap();
     }
 
     #[test]

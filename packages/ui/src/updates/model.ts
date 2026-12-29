@@ -27,23 +27,30 @@ export interface ReleaseHost {
   /** The newest release when it is newer than this build; null when this one is the newest. */
   check(): Promise<Release | null>;
   /**
-   * Downloads the release the last check found, and checks it against the editor's key. What was
-   * downloaded before stays ready until this one is.
+   * Downloads the release the last check found, checks it against the editor's key, and says which
+   * one it was: that is what is ready now. What was downloaded before stays ready until then.
    */
-  download(progress: (percent: number | null) => void): Promise<void>;
+  download(progress: (percent: number | null) => void): Promise<Release>;
   /**
-   * The host holds its work for a restart: refused, as a {@link HostError} of kind `busy`, while
-   * a run or a publish is under way (its message says what); from then on none starts.
-   * Its token is what {@link restart} and {@link unreserve} are asked with.
+   * The host holds its work for a restart, by a token that the page makes up: refused, as a
+   * {@link HostError} of kind `busy`, while a run or a publish is under way (its message says
+   * what); from then on none starts. It tells what is ready, which may be another version than
+   * the page knows of.
+   * With the token {@link restart} and {@link unreserve} are asked, the last also when no answer
+   * came to this.
    */
-  reserve(): Promise<string>;
+  reserve(token: string): Promise<Release | null>;
   /**
-   * Installs what was downloaded and starts the new version, with the token of the hold and the
-   * page's word, read with the page frozen, that nothing is unsaved. Refused otherwise; when it
-   * fails, the host lets go of its hold.
+   * Installs what was downloaded and starts the new version, with the token of the hold, the
+   * version that the person was told and the page's word, read with the page frozen, that nothing
+   * is unsaved. Refused otherwise, as `busy` when a newer version is ready by now; when it fails,
+   * the host lets go of its hold.
    */
-  restart(token: string, nothingUnsaved: boolean): Promise<void>;
-  /** Lets go of the hold: runs and publishes may start again. */
+  restart(token: string, version: string, nothingUnsaved: boolean): Promise<void>;
+  /**
+   * Lets go of the hold: runs and publishes may start again. From then on the host refuses to hold
+   * by this token, also when that was asked before and arrives only now.
+   */
   unreserve(token: string): Promise<void>;
   /** Whether this is the first time this install opens: then the system's warning is told. */
   firstRun(): Promise<boolean>;
@@ -126,6 +133,9 @@ export interface Page {
 
 /** How long the points may take to be read, before a restart goes on without them. */
 export const POINTS_MS = 5_000;
+
+/** How long the host may take to let go of its hold, before it is asked again and the person told. */
+export const RELEASE_MS = 5_000;
 
 /** Each point by all it says; one name for all of them when they can't be read. */
 const named = (open: OpenPoint[] | null): string[] =>
@@ -216,16 +226,20 @@ export class Updates {
   private off = false;
   /** A newer release is being downloaded behind the one ready. */
   private behind = false;
-  /** A restart is being asked of the host. */
-  private asking = false;
+  /** The restart that is being asked of the host, by its `restartSeq`; null when none is. */
+  private asking: number | null = null;
   /** What the person was told is forgotten, and said yes to: a restart that waits asks once. */
   private agreed = new Set<string>();
   /** Bumped when a waiting restart is cancelled or stopped, so in-flight calls drop cleanly. */
   private restartSeq = 0;
-  /** The token of a hold that the host has not confirmed to have let go of. */
-  private unreleased: string | null = null;
-  /** Who waits for the host's answer to that. */
-  private readonly releasing = new Set<() => void>();
+  /**
+   * The tokens of the holds that the host has not confirmed to have let go of, each with who waits
+   * for an answer about it. More than one, when the host could not be asked several times: any of
+   * them may be the one that holds.
+   */
+  private readonly unreleased = new Map<string, Set<() => void>>();
+  /** Who waits for the host's answer to a new hold: told when the restart is stopped. */
+  private readonly holding = new Set<() => void>();
   /** Unfreezes the page if the model is stopped while frozen. */
   private unfreezePage: (() => void) | null = null;
 
@@ -274,7 +288,7 @@ export class Updates {
 
   /** Stops looking, and stops waiting to restart. */
   stop(): void {
-    this.restartSeq++;
+    this.stopWaiting();
     this.stopNext?.();
     this.stopRetry?.();
     this.stopNext = this.stopRetry = null;
@@ -319,8 +333,7 @@ export class Updates {
     try {
       const release = await this.host.check();
       if (release && release.version !== ready.version) {
-        await this.host.download(() => {});
-        this.took(release);
+        this.took(await this.host.download(() => {}));
       }
     } catch {
       // The one ready stays ready; the next look may do better.
@@ -343,8 +356,9 @@ export class Updates {
     this.stopNext?.();
     this.stopNext = null;
     this.set({ kind: "downloading", release, percent: null });
+    let got: Release;
     try {
-      await this.host.download((percent) => {
+      got = await this.host.download((percent) => {
         if (this.state.kind === "downloading" && this.state.percent !== percent)
           this.set({ kind: "downloading", release, percent });
       });
@@ -353,8 +367,8 @@ export class Updates {
       this.schedule();
       return;
     }
-    this.ready = release;
-    this.set({ kind: "ready", release });
+    this.ready = got;
+    this.set({ kind: "ready", release: got });
     this.schedule();
   }
 
@@ -370,31 +384,95 @@ export class Updates {
     if (this.state.kind === "waiting") void this.restart();
   }
 
-  private wait(release: Release, why: string[]) {
+  /** The one that a restart would install: a newer one may be ready since `known` was read. */
+  private newest(known: Release): Release {
+    return this.ready ?? known;
+  }
+
+  private wait(known: Release, why: string[]) {
     const { state } = this;
-    if (state.kind !== "waiting" || why.join() !== state.why.join())
+    const release = this.newest(known);
+    if (
+      state.kind !== "waiting" ||
+      why.join() !== state.why.join() ||
+      release.version !== state.release.version
+    )
       this.set({ kind: "waiting", release, why });
   }
 
   /**
-   * Has the host let go of its hold, once. The token is kept until the host says that it did: without
-   * it no run or publish would start again. So it is asked again before the next hold, when the
-   * person goes back, and with other work; what is let go of twice is no other hold. It waits for an
-   * answer to any of these, for one may be lost.
+   * Has the host let go of `token`, and of every hold before it that it has not confirmed. A token
+   * is kept until the host says that it let go: without it no run or publish would start again. So
+   * it is asked again before the next hold, when the person goes back, and with other work; what is
+   * let go of twice is no other hold. It waits until there is an answer about each of them, also to
+   * an earlier question, for one may be lost.
    */
-  private release(token = this.unreleased): Promise<void> {
-    if (token === null) return Promise.resolve();
-    this.unreleased = token;
-    const answered = new Promise<void>((done) => this.releasing.add(done));
+  private async release(token?: string): Promise<void> {
+    if (token !== undefined && !this.unreleased.has(token)) this.unreleased.set(token, new Set());
+    await Promise.all([...this.unreleased.keys()].map((owed) => this.letGoOf(owed)));
+  }
+
+  private letGoOf(token: string): Promise<void> {
+    const waiting = this.unreleased.get(token) ?? new Set();
+    const answered = new Promise<void>((done) => waiting.add(done));
     const done = () => {
-      for (const goOn of this.releasing) goOn();
-      this.releasing.clear();
+      for (const goOn of waiting) goOn();
+      waiting.clear();
     };
     this.host.unreserve(token).then(() => {
-      if (this.unreleased === token) this.unreleased = null;
+      this.unreleased.delete(token);
       done();
     }, done);
     return answered;
+  }
+
+  /**
+   * Waits until the host answered to that. An answer may be lost, and nothing else may ever change:
+   * so after a while the person is told, who may go back, and the host is asked again. A restart
+   * that was stopped, which `seq` says, only has its hold let go of: it waits and says nothing.
+   */
+  private async letGo(seq: number, release: Release, token?: string): Promise<void> {
+    if (seq !== this.restartSeq) void this.release(token);
+    while (seq === this.restartSeq) {
+      let stop = () => {};
+      const late = new Promise<boolean>((done) => {
+        stop = this.clock.later(RELEASE_MS, () => done(true));
+      });
+      const isLate = await Promise.race([this.release(token).then(() => false), late]);
+      stop();
+      if (!isLate || seq !== this.restartSeq) return;
+      this.wait(release, ["The last try to restart is still being ended."]);
+    }
+  }
+
+  /** Nobody waits for the host's answer any more: the restart was stopped. */
+  private stopWaiting() {
+    this.restartSeq++;
+    for (const waiting of [...this.unreleased.values(), this.holding]) {
+      for (const goOn of waiting) goOn();
+      waiting.clear();
+    }
+  }
+
+  /**
+   * Asks the host for a hold by the name of `token`, and what is ready there. Null when no answer comes in time or the
+   * restart is stopped: the host may have it all the same, or only get to it later. So whoever
+   * asked lets go of it, and what was let go of holds nothing any more.
+   */
+  private async hold(token: string): Promise<{ ready: Release | null } | null> {
+    let stop = () => {};
+    let goOn = () => {};
+    const none = new Promise<null>((done) => {
+      goOn = () => done(null);
+      stop = this.clock.later(RELEASE_MS, goOn);
+    });
+    this.holding.add(goOn);
+    try {
+      return await Promise.race([this.host.reserve(token).then((ready) => ({ ready })), none]);
+    } finally {
+      stop();
+      this.holding.delete(goOn);
+    }
   }
 
   /** The host is busy: it says so, and asks again in a while. */
@@ -406,12 +484,16 @@ export class Updates {
 
   /** Restarts into the version downloaded, or waits for the work under way to end. */
   async restart(): Promise<void> {
-    if (this.asking) return;
-    this.asking = true;
+    const seq = this.restartSeq;
+    // One that was called off may still wait for an answer: it does nothing more.
+    if (this.asking === seq) return;
+    this.asking = seq;
+    // The note is where it can be called off.
+    if (this.snap.hidden) this.set(this.state);
     try {
       await this.restarting();
     } finally {
-      this.asking = false;
+      if (this.asking === seq) this.asking = null;
     }
   }
 
@@ -455,32 +537,47 @@ export class Updates {
         if (seq !== this.restartSeq) return;
         if (!goes) {
           void this.release();
-          return this.set({ kind: "ready", release: this.ready ?? release });
+          return this.set({ kind: "ready", release: this.newest(release) });
         }
         for (const point of named(open)) this.agreed.add(point);
       }
-      await this.release();
+      await this.letGo(seq, release);
       if (seq !== this.restartSeq) return;
-      let token: string;
+      const token = crypto.randomUUID();
+      let held: { ready: Release | null } | null;
       try {
-        token = await this.host.reserve();
-        // The host has one hold at a time, so the one before is gone.
-        this.unreleased = null;
+        held = await this.hold(token);
       } catch (e) {
+        const isBusy = e instanceof HostError && e.kind === "busy";
+        // Any other failure may be of the answer alone, and the host holds all the same.
+        if (!isBusy) void this.release(token);
         if (seq !== this.restartSeq) return;
-        if (e instanceof HostError && e.kind === "busy") return this.busy(release, e);
-        this.set({ kind: "failed", during: "restart", release, ...plain("restart", e) });
+        if (isBusy) return this.busy(release, e);
+        this.set({
+          kind: "failed",
+          during: "restart",
+          release: this.newest(release),
+          ...plain("restart", e),
+        });
         return;
       }
       if (seq !== this.restartSeq) {
-        await this.release(token);
+        void this.release(token);
         return;
       }
+      if (!held) {
+        this.wait(release, ["The restart is still being prepared."]);
+        await this.letGo(seq, release, token);
+        if (seq !== this.restartSeq) return;
+        continue;
+      }
+      // What the host would install is what the person is told.
+      if (held.ready && held.ready.version !== this.newest(release).version) this.took(held.ready);
       // No publish goes on any more, so nothing more is found. What was, up to here, is said first.
       const last = await this.open();
       if (this.isNew(last)) late = { open: last };
       if (late || seq !== this.restartSeq) {
-        await this.release(token);
+        await this.letGo(seq, release, token);
         if (seq !== this.restartSeq) return;
         continue;
       }
@@ -495,25 +592,24 @@ export class Updates {
       const still = whyNot(this.pageOf.work());
       if (still.length) {
         releasePage();
-        await this.release(token);
+        await this.letGo(seq, release, token);
         if (seq !== this.restartSeq) return;
-        const latestRelease = this.ready ?? release;
         const now = whyNot(this.pageOf.work());
-        if (now.length) return this.wait(latestRelease, now);
+        if (now.length) return this.wait(release, now);
         // The work that held us finished while we let go of the host's hold: retry immediately
         // (up to a small cap so a flip-flopping page cannot spin forever).
         attempts++;
         if (attempts < 4) continue;
-        this.wait(latestRelease, still);
+        this.wait(release, still);
         this.stopRetry = this.clock.later(RETRY_MS, () => void this.restart());
         return;
       }
-      const latestRelease = this.ready ?? release;
+      const latestRelease = this.newest(release);
       this.set({ kind: "restarting", release: latestRelease });
       this.stopNext?.();
       this.stopNext = null;
       try {
-        await this.host.restart(token, true);
+        await this.host.restart(token, latestRelease.version, true);
       } catch (e) {
         releasePage();
         // It may never have reached the host, which lets go by itself otherwise.
@@ -523,7 +619,7 @@ export class Updates {
         this.set({
           kind: "failed",
           during: "restart",
-          release: latestRelease,
+          release: this.newest(latestRelease),
           ...plain("restart", e),
         });
       }
@@ -534,24 +630,33 @@ export class Updates {
   /** The owner chose not to restart now: the update stays ready. */
   cancelRestart(): void {
     if (this.state.kind !== "waiting") return;
-    this.restartSeq++;
+    this.stopWaiting();
     this.stopRetry?.();
     this.stopRetry = null;
     void this.release();
-    this.set({ kind: "ready", release: this.state.release });
+    this.set({ kind: "ready", release: this.newest(this.state.release) });
   }
 
-  /** Puts the note away; it comes back when something changes. Looking goes on. */
+  /**
+   * Puts the note away; it comes back when something changes. Looking goes on, but a restart that
+   * was asked for and still waits for the host doesn't.
+   */
   hide(): void {
+    if (this.asking === this.restartSeq && this.state.kind === "ready") {
+      this.stopWaiting();
+      void this.release();
+    }
     this.snap = { ...this.snap, hidden: true };
     for (const l of this.listeners) l();
   }
 
-  /** Tries again what failed. */
+  /**
+   * Tries again what failed. A download begins with a look: what the host downloads is what it found
+   * last, and that is what the person is told.
+   */
   async retry(): Promise<void> {
     const { state } = this;
     if (state.kind !== "failed") return;
-    if (state.during === "download" && state.release) return this.download(state.release);
     if (state.during === "restart" && state.release) {
       this.set({ kind: "ready", release: state.release });
       return this.restart();

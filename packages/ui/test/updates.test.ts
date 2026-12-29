@@ -7,6 +7,7 @@ import {
   noted,
   POINTS_MS,
   plain,
+  RELEASE_MS,
   RETRY_MS,
   Updates,
   type Work,
@@ -207,11 +208,11 @@ describe("looking for a newer version", () => {
     });
     const reserve = host.reserve.bind(host);
     let holds = 0;
-    host.reserve = async () => {
-      const token = await reserve();
+    host.reserve = async (token) => {
+      const ready = await reserve(token);
       // The review ended right before the hold.
       if (++holds === 2) open = [...open, point("/steps/1")];
-      return token;
+      return ready;
     };
     await updates.restart();
     const [a, b, c] = ["/title", "/steps/0", "/steps/1"];
@@ -256,11 +257,11 @@ describe("looking for a newer version", () => {
     const asked: (string[] | null)[] = [];
     let [n, holds, held] = [0, 0, false];
     const { reserve, unreserve } = host;
-    host.reserve = async () => {
+    host.reserve = async (token) => {
       // Without an end it would go round for good.
       if (++holds > 10) throw new Error("it reserves for ever");
       held = true;
-      return reserve.call(host);
+      return reserve.call(host, token);
     };
     host.unreserve = (token) => {
       held = false;
@@ -352,9 +353,11 @@ describe("restarting into it", () => {
   it("asks the host only with the token of its hold and the word that nothing is unsaved", async () => {
     const { host, updates } = setup({ latest: NEW });
     await updates.check();
-    await expect(host.restart("made-up", true)).rejects.toThrow("no restart was asked for");
-    const token = await host.reserve();
-    await expect(host.restart(token, false)).rejects.toMatchObject({ kind: "busy" });
+    await expect(host.restart("made-up", NEW.version, true)).rejects.toThrow(
+      "no restart was asked for",
+    );
+    await host.reserve("mine");
+    await expect(host.restart("mine", NEW.version, false)).rejects.toMatchObject({ kind: "busy" });
     expect(host.reserved).toBeNull();
     expect(host.restarts).toBe(0);
     await updates.restart();
@@ -452,14 +455,14 @@ describe("restarting into it", () => {
     let reserveCount = 0;
     const origReserve = host.reserve.bind(host);
     const origUnreserve = host.unreserve.bind(host);
-    host.reserve = async () => {
+    host.reserve = async (token) => {
       reserveCount++;
       if (reserveCount === 1) {
         await new Promise<void>((r) => {
           releaseReserve = r;
         });
       }
-      return origReserve();
+      return origReserve(token);
     };
     host.unreserve = async (token: string) => {
       await new Promise<void>((r) => {
@@ -493,14 +496,14 @@ describe("restarting into it", () => {
     let reserveCount = 0;
     const origReserve = host.reserve.bind(host);
     const origUnreserve = host.unreserve.bind(host);
-    host.reserve = async () => {
+    host.reserve = async (token) => {
       reserveCount++;
       if (reserveCount === 1) {
         await new Promise<void>((r) => {
           releaseReserve = r;
         });
       }
-      return origReserve();
+      return origReserve(token);
     };
     host.unreserve = async (token: string) => {
       await new Promise<void>((r) => {
@@ -686,10 +689,348 @@ describe("restarting into it", () => {
     );
     const restarting = updates.restart();
     await settle();
-    expect([host.reserved, state().kind]).toEqual(["hold-1", "ready"]);
+    expect([host.reserved === null, state().kind]).toEqual([false, "ready"]);
     updates.setWork({ unsaved: [], running: null, publishing: true });
     await restarting;
     expect([asked, host.restarts]).toEqual([2, 1]);
+  });
+
+  it("never answered while nothing else changes, it says so, asks again by itself, and restarts", async () => {
+    const { host, clock, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    const unreserve = host.unreserve.bind(host);
+    let asked = 0;
+    host.unreserve = (token) => (asked++ ? unreserve(token) : new Promise(() => {}));
+    finds(
+      updates,
+      () => page.work,
+      () => true,
+    );
+    const restarting = updates.restart();
+    await settle();
+    await clock.pass(RELEASE_MS - 1);
+    expect([asked, state().kind]).toEqual([1, "ready"]);
+    const says: string[][] = [];
+    updates.subscribe(() => {
+      const s = updates.get().state;
+      if (s.kind === "waiting") says.push(s.why);
+    });
+    await clock.pass(1);
+    await restarting;
+    expect(says).toEqual([["The last try to restart is still being ended."]]);
+    expect([asked, host.restarts]).toEqual([2, 1]);
+  });
+
+  it("never answered at all, the person can go back at once, and restart later", async () => {
+    const { host, clock, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    const unreserve = host.unreserve.bind(host);
+    host.unreserve = () => new Promise(() => {});
+    finds(
+      updates,
+      () => page.work,
+      () => true,
+    );
+    const restarting = updates.restart();
+    await settle();
+    await clock.pass(3 * RELEASE_MS);
+    expect(state().kind).toBe("waiting");
+    updates.cancelRestart();
+    // Nothing of it is left, although the host never answered.
+    await restarting;
+    expect(state()).toEqual({ kind: "ready", release: NEW });
+    await clock.pass(RELEASE_MS);
+    expect([state().kind, host.restarts]).toEqual(["ready", 0]);
+    host.unreserve = unreserve;
+    await updates.restart();
+    expect(host.restarts).toBe(1);
+  });
+
+  it("never answered for a restart that was stopped during the last look, it stays stopped", async () => {
+    const { host, clock, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    const unreserve = host.unreserve.bind(host);
+    let asked = 0;
+    host.unreserve = (token) => (asked++ ? unreserve(token) : new Promise(() => {}));
+    let reads = 0;
+    let read = () => {};
+    updates.page({
+      work: () => page.work,
+      freeze: () => () => {},
+      open: () => (reads++ ? new Promise((done) => (read = () => done([]))) : Promise.resolve([])),
+    });
+    page.work = { unsaved: ["sample.review 1.2.0"], running: null };
+    await updates.restart();
+    page.work = { unsaved: [], running: null };
+    const restarting = updates.restart();
+    await settle();
+    expect([state().kind, reads]).toEqual(["waiting", 2]);
+    updates.cancelRestart();
+    read();
+    await restarting;
+    await clock.pass(3 * RELEASE_MS);
+    expect(state()).toEqual({ kind: "ready", release: NEW });
+    // Other work comes and goes: nothing restarts by itself, and the hold is let go of.
+    updates.setWork({ unsaved: ["sample.review 1.2.0"], running: null });
+    updates.setWork({ unsaved: [], running: null });
+    await settle();
+    expect([state().kind, host.restarts, host.reserved]).toEqual(["ready", 0, null]);
+  });
+
+  it("called off with Later before the note says that it waits, it stays off", async () => {
+    // Letting go of the last hold, and asking for a new one, each without an answer.
+    for (const lost of ["unreserve", "reserve"] as const) {
+      const { host, clock, updates, page, state } = setup({ latest: NEW });
+      await updates.check();
+      const { reserve, unreserve } = host;
+      if (lost === "unreserve") {
+        page.onFreeze = () => {
+          page.work = { unsaved: ["sample.review 1.2.0"], running: null };
+        };
+        host.unreserve = () => new Promise(() => {});
+        void updates.restart();
+        await settle();
+        await clock.pass(RELEASE_MS);
+        updates.cancelRestart();
+        await settle();
+        page.onFreeze = undefined;
+        page.work = { unsaved: [], running: null };
+      } else host.reserve = () => new Promise(() => {});
+      const restarting = updates.restart();
+      await settle();
+      expect(state().kind).toBe("ready");
+      updates.hide();
+      await restarting;
+      Object.assign(host, { reserve, unreserve });
+      updates.setWork({ unsaved: ["sample.review 1.2.0"], running: null });
+      updates.setWork({ unsaved: [], running: null });
+      await clock.pass(3 * RELEASE_MS);
+      expect([lost, state(), host.restarts, host.reserved]).toEqual([
+        lost,
+        { kind: "ready", release: NEW },
+        0,
+        null,
+      ]);
+    }
+  });
+
+  it("never told of its hold, it says so, lets go of it by its name, and restarts", async () => {
+    const { host, clock, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const reserve = host.reserve.bind(host);
+    let asked = 0;
+    host.reserve = async (token) => {
+      const ready = await reserve(token);
+      // The host holds, and nobody hears of it.
+      return asked++ ? ready : new Promise(() => {});
+    };
+    const said: string[] = [];
+    updates.subscribe(() => {
+      const s = state();
+      if (s.kind === "waiting") said.push(...s.why);
+    });
+    void updates.restart();
+    await settle();
+    expect(host.reserved).not.toBe(null);
+    await clock.pass(RELEASE_MS);
+    expect(said).toEqual(["The restart is still being prepared."]);
+    expect([asked, host.restarts]).toEqual([2, 1]);
+  });
+
+  it("told of its hold only after it was called off, it lets go of it", async () => {
+    const { host, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const reserve = host.reserve.bind(host);
+    let answer = () => {};
+    host.reserve = async (token) => {
+      await new Promise<void>((done) => (answer = done));
+      return reserve(token);
+    };
+    const restarting = updates.restart();
+    await settle();
+    updates.hide();
+    await restarting;
+    answer();
+    await settle();
+    expect([state().kind, host.reserved, host.restarts]).toEqual(["ready", null, 0]);
+  });
+
+  it("asked to hold only after it was called off, the host doesn't, whether anybody hears of it", async () => {
+    const { host, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const reserve = host.reserve.bind(host);
+    let arrive = () => {};
+    host.reserve = async (token) => {
+      await new Promise<void>((done) => (arrive = done));
+      await reserve(token).catch(() => {});
+      return new Promise(() => {});
+    };
+    const restarting = updates.restart();
+    await settle();
+    updates.hide();
+    await restarting;
+    arrive();
+    await settle();
+    expect([state().kind, host.reserved]).toEqual(["ready", null]);
+    host.reserve = reserve;
+    await updates.restart();
+    expect(host.restarts).toBe(1);
+  });
+
+  it("told that it failed though the host holds, it lets go of it", async () => {
+    const { host, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const reserve = host.reserve.bind(host);
+    host.reserve = async (token) => {
+      await reserve(token);
+      throw new Error("the answer got lost");
+    };
+    await updates.restart();
+    await settle();
+    expect([state().kind, host.reserved]).toEqual(["failed", null]);
+  });
+
+  it("names the version that is ready now, when a newer one came while it was asked for", async () => {
+    const { host, clock, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const reserve = host.reserve.bind(host);
+    host.reserve = () => new Promise(() => {});
+    void updates.restart();
+    await settle();
+    const newer = { ...NEW, version: "9.9.9" };
+    host.latest = newer;
+    await updates.check();
+    await clock.pass(RELEASE_MS);
+    expect(state()).toMatchObject({ kind: "waiting", release: newer });
+    updates.cancelRestart();
+    await settle();
+    expect(state()).toEqual({ kind: "ready", release: newer });
+    host.reserve = reserve;
+    await updates.restart();
+    expect(host.restarted).toEqual(["9.9.9"]);
+  });
+
+  it("names and installs what the host has ready, when the page knows of another", async () => {
+    const { host, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const newer = { ...NEW, version: "9.9.9" };
+    host.latest = newer;
+    const download = host.download.bind(host);
+    host.download = async (progress) => {
+      await download(progress);
+      throw new Error("the answer got lost");
+    };
+    await updates.check();
+    expect(state()).toEqual({ kind: "ready", release: NEW });
+    const told: unknown[] = [];
+    updates.subscribe(() => told.push(state()));
+    await updates.restart();
+    expect(told).toEqual([
+      { kind: "ready", release: newer },
+      { kind: "restarting", release: newer },
+    ]);
+    expect(host.restarted).toEqual(["9.9.9"]);
+  });
+
+  it("names the version that was downloaded, also when another one was found first", async () => {
+    const { host, updates, state } = setup({ latest: NEW });
+    const other = { ...NEW, version: "0.1.9" };
+    host.failNext.download = new Error("error sending request");
+    await updates.check();
+    // What the host found is another one by now.
+    host.latest = other;
+    const told: unknown[] = [];
+    updates.subscribe(() => told.push(state()));
+    await updates.retry();
+    expect(state()).toEqual({ kind: "ready", release: other });
+    // Also while it is downloaded, and when that fails.
+    expect(told.filter((s) => (s as { release?: unknown }).release === NEW)).toEqual([]);
+    expect(told).toContainEqual({ kind: "downloading", release: other, percent: 40 });
+  });
+
+  it("forgets no hold that the host was not told to end, however many there are", async () => {
+    const { host, updates } = setup({ latest: NEW });
+    await updates.check();
+    const { reserve, unreserve } = host;
+    // The first hold is taken, its answer is lost, and the host can't be told to end it.
+    host.reserve = async (token) => {
+      await reserve.call(host, token);
+      throw new Error("lost");
+    };
+    host.unreserve = () => Promise.reject(new Error("lost"));
+    await updates.restart();
+    const first = host.reserved;
+    expect(first).not.toBeNull();
+    // The next one never reaches the host.
+    host.reserve = () => Promise.reject(new Error("lost"));
+    await updates.retry();
+    await settle();
+    expect(host.reserved).toBe(first);
+    Object.assign(host, { reserve, unreserve });
+    await updates.retry();
+    expect([host.restarts, host.reserved]).toEqual([1, null]);
+  });
+
+  it("asked for again right after Later, it restarts, though the first still waits", async () => {
+    const { host, updates, page } = setup({ latest: NEW });
+    await updates.check();
+    let answer = () => {};
+    let reads = 0;
+    updates.page({
+      work: () => page.work,
+      freeze: () => () => {},
+      open: () =>
+        reads++ ? Promise.resolve([]) : new Promise((done) => (answer = () => done([]))),
+    });
+    const first = updates.restart();
+    await settle();
+    updates.hide();
+    await updates.restart();
+    answer();
+    await first;
+    expect([host.restarts, host.reserved]).toEqual([1, null]);
+  });
+
+  it("never installs another version than the one it named", async () => {
+    const { host, clock, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const newer = { ...NEW, version: "9.9.9" };
+    host.latest = newer;
+    const download = host.download.bind(host);
+    let arrive = () => {};
+    host.download = async (progress) => {
+      await new Promise<void>((done) => (arrive = done));
+      return download(progress);
+    };
+    const looking = updates.check();
+    await settle();
+    // The newer one is there just before the host gets to the restart.
+    const restart = host.restart.bind(host);
+    let asked = 0;
+    host.restart = async (token, version, nothingUnsaved) => {
+      expect(state()).toEqual({ kind: "restarting", release: asked ? newer : NEW });
+      if (!asked++) arrive();
+      await looking;
+      return restart(token, version, nothingUnsaved);
+    };
+    await updates.restart();
+    expect([host.restarted, host.reserved]).toEqual([[], null]);
+    expect(state()).toEqual({
+      kind: "waiting",
+      release: newer,
+      why: ["A newer version is ready."],
+    });
+    await clock.pass(RETRY_MS);
+    expect(host.restarted).toEqual(["9.9.9"]);
+  });
+
+  it("asked for from the settings, its note is there to call it off", async () => {
+    const { host, updates } = setup({ latest: NEW });
+    await updates.check();
+    updates.hide();
+    host.reserve = () => new Promise(() => {});
+    void updates.restart();
+    expect(noted(updates.get())).toBe(true);
   });
 
   it("lost before the restart goes on, it is asked for before the next hold, and it restarts", async () => {
