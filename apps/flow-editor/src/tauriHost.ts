@@ -106,8 +106,11 @@ const release: ReleaseHost = {
 /** Publishing, which the host does step by step (src-tauri/src/publish). */
 const publisher: PublishHost = {
   info: () => call<PublishInfo>("publish_info"),
-  start: (job: string, checkout: string, request: PublishRequest) =>
-    call<void>("publish_start", { job, checkout, request }),
+  start: async (job: string, checkout: string, request: PublishRequest) => {
+    // Of this page: a start that the host takes up only after the page is gone is refused by it.
+    const turn = await call<number>("publish_turn");
+    await call<void>("publish_start", { job, turn, checkout, request });
+  },
   read: (job: string) => call<PublishState>("publish_read", { job }),
   confirm: (job: string, ask: number, answers: ReviewAnswers) =>
     call<void>("publish_confirm", { job, ask, answers }),

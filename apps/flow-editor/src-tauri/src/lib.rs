@@ -713,6 +713,7 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             runner::tools::tools_stop,
             runner::tools::tools_epoch,
             publish::commands::publish_info,
+            publish::commands::publish_turn,
             publish::commands::publish_start,
             publish::commands::publish_open_points,
             publish::commands::publish_unfinished,
@@ -945,7 +946,7 @@ mod ipc_tests {
         for (cmd, body, kind) in [
             (
                 "publish_start",
-                json!({ "job": "1", "checkout": "/x", "request": { "summary": "x", "flows": [] } }),
+                json!({ "job": "1", "turn": 0, "checkout": "/x", "request": { "summary": "x", "flows": [] } }),
                 "not-a-checkout",
             ),
             ("publish_read", json!({ "job": "1" }), "missing"),
@@ -997,11 +998,13 @@ mod ipc_tests {
         std::fs::write(pack.join("1.0.0.json"), "{}").unwrap();
         w.state::<publish::Publisher>().watch(dir.join("data"));
         let flows = std::fs::canonicalize(dir.join("flows")).unwrap();
-        let start = |job: &str| {
+        let turn = || invoke(&w, "publish_turn", json!({})).unwrap();
+        let start = |job: &str, turn: Value| {
             let flow = json!({ "file": "lite/sample-pack/1.0.0.json", "id": "sample-pack",
                 "version": "1.0.0", "text": "{}", "note": "New.", "changes": [] });
             let request = json!({ "summary": "x", "flows": [flow], "reference": [] });
-            let body = json!({ "job": job, "checkout": text(&flows), "request": request });
+            let body = json!({ "job": job, "turn": turn, "checkout": text(&flows),
+                "request": request });
             invoke(&w, "publish_start", body)
         };
         // The start needs the folders, and waits for them for as long as this has them.
@@ -1016,12 +1019,21 @@ mod ipc_tests {
             std::thread::sleep(std::time::Duration::from_secs(1));
             app.state::<publish::Publisher>().abandon();
         });
+        let before = turn();
         told.recv().unwrap();
-        let e = start("one").unwrap_err();
+        let e = start("one", before).unwrap_err();
         holds.join().unwrap();
         assert!(e.to_string().contains("loaded again"), "{e}");
-        let e = invoke(&w, "publish_read", json!({ "job": "one" })).unwrap_err();
-        assert_eq!(e["kind"], "missing", "{e}");
+        // Nor when the start itself is taken up only after that.
+        let before = turn();
+        w.state::<publish::Publisher>().abandon();
+        assert_ne!(turn(), before);
+        let e = start("two", before).unwrap_err();
+        assert!(e.to_string().contains("loaded again"), "{e}");
+        for job in ["one", "two"] {
+            let e = invoke(&w, "publish_read", json!({ "job": job })).unwrap_err();
+            assert_eq!(e["kind"], "missing", "{e}");
+        }
         assert!(!w.state::<publish::Publisher>().is_busy());
         let _ = std::fs::remove_dir_all(&dir);
     }

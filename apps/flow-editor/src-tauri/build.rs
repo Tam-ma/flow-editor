@@ -38,6 +38,7 @@ const COMMANDS: &[&str] = &[
     "release_first_run",
     "release_saw_first_run",
     "publish_info",
+    "publish_turn",
     "publish_start",
     "publish_open_points",
     "publish_unfinished",

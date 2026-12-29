@@ -65,15 +65,21 @@ async fn blocking<T: Send + 'static>(
         .map_err(io)?
 }
 
+/// The turn of the page that asks, which its start gives back. One that is taken up only after the
+/// page was loaded again is known by it: the page that is there then knows nothing of it.
+#[tauri::command]
+pub fn publish_turn(publisher: tauri::State<Publisher>) -> u64 {
+    publisher.turn()
+}
+
 #[tauri::command]
 pub async fn publish_start<R: Runtime>(
     app: AppHandle<R>,
     job: String,
+    turn: u64,
     checkout: String,
     request: Request,
 ) -> Result<(), HostError> {
-    // Before anything that takes a while: the page may be loaded again meanwhile.
-    let turn = app.state::<Publisher>().turn();
     blocking(move || {
         let checkouts = app.state::<crate::Checkouts>();
         let github = app.state::<std::sync::Arc<crate::github::GitHub>>();

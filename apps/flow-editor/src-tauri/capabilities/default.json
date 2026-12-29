@@ -45,6 +45,7 @@
     "allow-release-first-run",
     "allow-release-saw-first-run",
     "allow-publish-info",
+    "allow-publish-turn",
     "allow-publish-start",
     "allow-publish-open-points",
     "allow-publish-unfinished",

@@ -710,22 +710,24 @@ away with the next answer. From the yes on the window asks nothing, also when it
 until the host asks. The window makes the number of a publish itself, a random UUID, so that none
 from before a reload has it, and hands it over with the start; the host only compares it, and
 refuses one that it had before. A start of a page that was loaded again before the publish began is
-refused as well, for nobody would see its question. While an answer to the start, to a yes, to
-another review or to a cancel is still to come, the window reads on: what the host says it is at
-counts, also when that answer never comes, or when nobody can say what became of it. The same question
-once more is then no new one until the host goes on, refuses in its own words or takes the cancel,
-and the yes is not sent again: the window says that it is not known how far it is, and offers to cancel for
-as long as the host stays at that question. A cancel that was sent while the publish was still at
-work can get lost too: as long as the host goes on or asks, the window offers to cancel once more.
-The host itself says when it is too late for that, and gives the same answer to the same cancel
-however often it comes. Once it took a cancel, no question is shown any more. A cancel of a publish
-that the host does not know keeps its number from being started later, so the window can end it at
-once, also when its start was refused and the answer to that never comes. When the answer to the
-start is what was lost, the window asks for just that number. The host knows it, or says that it
-does not, and then nothing was started. A cancel does not take the place of a start without an
-answer: until the host took the cancel, refused the start or tells of the publish, the window looks
-on, and offers to cancel once more. So a yes reaches only the publish whose changes are shown. An
-error while the request is still being made never reaches the host: it is a start that failed.
+refused as well, for nobody would see its question: the page asks the host for its turn first, and
+gives it back with the start, so a start that the host takes up late is not taken for one of the
+page that is there then. While an answer to the start, to a yes, to another review or to a cancel is
+still to come, the window reads on: what the host says it is at counts, also when that answer never
+comes, or when nobody can say what became of it. The same question once more is then no new one
+until the host goes on, refuses in its own words or takes the cancel, and the yes is not sent again:
+the window says that it is not known how far it is, and offers to cancel for as long as the host
+stays at that question. A cancel that was sent while the publish was still at work can get lost too:
+as long as the host goes on or asks, the window offers to cancel once more. The host itself says
+when it is too late for that, and gives the same answer to the same cancel however often it comes.
+Once it took a cancel, no question is shown any more. A cancel of a publish that the host does not
+know keeps its number from being started later, so the window can end it at once, also when its
+start was refused and the answer to that never comes. When the answer to the start is what was lost,
+the window asks for just that number. The host knows it, or says that it does not, and then nothing
+was started. A cancel does not take the place of a start without an answer: until the host took the
+cancel, refused the start or tells of the publish, the window looks on, and offers to cancel once
+more. So a yes reaches only the publish whose changes are shown. An error while the request is still
+being made never reaches the host: it is a start that failed.
 
 **The review** (`review.rs`, `agent.rs`) is made by a coding agent that is installed and signed in
 on the computer, through its own command line: Claude Code or Codex. Another one is a new entry in
