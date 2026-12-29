@@ -546,22 +546,30 @@ impl Shell {
     }
 }
 
-/// A text without what may be a sign-in in its addresses: what stands before the `@`, and what
-/// comes after a `?`.
+/// A text without what may be a sign-in in its addresses: what stands before the `@` of the host,
+/// and what comes after a `?` or a `#`. Nothing is left of one that may end its host either way.
 pub fn hidden(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(at) = rest.find("://") {
         let (before, after) = rest.split_at(at + 3);
         out.push_str(before);
-        let host = after
-            .find(|c: char| c == '/' || c.is_whitespace() || c == '\'' || c == '"')
+        let word = after
+            .find(|c: char| c.is_whitespace() || c == '\'' || c == '"')
             .unwrap_or(after.len());
+        let host = after[..word].find(['/', '?', '#']).unwrap_or(word);
+        let more = &after[host..word];
+        if !more.starts_with('/') && more.contains('@') {
+            // The host, or a part of a sign-in that has a `?` or `#` in it: nobody can say.
+            out.push('…');
+            rest = &after[word..];
+            continue;
+        }
         rest = after[..host].rfind('@').map_or(after, |i| &after[i + 1..]);
         let end = rest
             .find(|c: char| c.is_whitespace() || "'\"<>".contains(c))
             .unwrap_or(rest.len());
-        if let Some(q) = rest[..end].find('?') {
+        if let Some(q) = rest[..end].find(['?', '#']) {
             out.push_str(&rest[..=q]);
             out.push('…');
             rest = &rest[end..];
@@ -587,6 +595,27 @@ mod tests {
             (
                 "at https://c.d/e?key=x&y, then https://f@g/h",
                 "at https://c.d/e?… then https://g/h",
+            ),
+            // An address without a path: its host ends where the rest begins.
+            ("https://c.d?key=private", "https://c.d?…"),
+            ("https://c.d#token=private", "https://c.d#…"),
+            ("https://c.d/e#token=x?y@z end", "https://c.d/e#… end"),
+            ("https://user:pw@c.d", "https://c.d"),
+            ("https://user:pw@c.d?key=x", "https://c.d?…"),
+            ("https://user:pw@c.d#key=x", "https://c.d#…"),
+            // With an `@` after that, what stands before it may be a host or a part of a sign-in.
+            (
+                "https://example.invalid?email=a@b.invalid&key=private",
+                "https://…",
+            ),
+            ("https://c.d#for=a@b&token=private", "https://…"),
+            ("https://token?x@c.d/e", "https://…"),
+            ("https://user:1234#x@c.d/e", "https://…"),
+            ("https://user:p?a<b@c.d/e", "https://…"),
+            ("https://user:p@q?r@c.d/e", "https://…"),
+            (
+                "https://a.b?x=c@d, 'https://e:f@g.h#i' https://j.k/l https://m@n.o?p",
+                "https://… 'https://g.h#…' https://j.k/l https://n.o?…",
             ),
         ] {
             assert_eq!(hidden(text), want);

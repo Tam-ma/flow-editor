@@ -647,7 +647,11 @@ where a published version is in use.
    for a reason says that it will stand in the pull request. A reason can differ from what is shown:
    before it is sent the host puts it on one line, takes out signs that do not show, the paths of
    the home and the temporary folder, and what may be a sign-in in a web address (what stands before
-   the `@`, and what follows a `?`). Nothing else is taken out: any other path or a password stays,
+   the `@` of its host, and what follows a `?` or a `#`, since a sign-in can hand over its token
+   there). The host ends at the first `/`, `?` or `#`. When that is a `?` or `#` and an `@` follows,
+   nobody can say whether a host or a part of a sign-in stands before it: nothing is left of that
+   address then.
+   Nothing else is taken out: any other path or a password stays,
    and the field says that the person has to check it. Nothing has been sent until the person says
    yes, and a yes is to one question only: when `main` moved, it asks anew. It names the account of
    the last publish when that was another one. When another account is signed in after the yes, the
