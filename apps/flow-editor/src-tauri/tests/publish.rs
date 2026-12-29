@@ -533,6 +533,19 @@ fn no_part_is_taken_for_all(w: &World, job: &str, whole: Value) {
         // The review was done: it is not what failed.
         assert_eq!((step, fate), (Step::Prepare, Fate::NotOpened));
     }
+    // It is the same step when nobody reviewed it.
+    let mut request = w.request();
+    request.agent = None;
+    let job = starts(&w.publisher, w.setup(), request).unwrap();
+    let state = w.rest(job);
+    let prepares = matches!(
+        &state,
+        State::Failed {
+            step: Step::Prepare,
+            ..
+        }
+    );
+    assert!(prepares, "{state:?}");
     fs::write(w.gh("graphql"), whole.to_string()).unwrap();
 }
 

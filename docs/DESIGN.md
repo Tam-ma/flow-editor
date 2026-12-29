@@ -639,8 +639,8 @@ where a published version is in use.
 6. **Prepare the pull request, and ask.** The commit is made from the texts in memory, git is
    asked what is in it, and GitHub is asked what else is open.
    This is a step of its own, as are the last looks after the yes: when one fails, the window says
-   that the review was done and the pull request could not be prepared, not that the review or the
-   sending failed. The plan has the review, the account, the repository, the author, the branch, the
+   that the pull request could not be prepared, not that the review or the sending failed, and
+   nothing of the review: there may be none. The plan has the review, the account, the repository, the author, the branch, the
    commit, the files, the title, the whole text, the products' commits, and other open pull requests
    with the same files. The text is shown with the reasons as the person writes them, and the field
    for a reason says that it will stand in the pull request. A reason can differ from what is shown:

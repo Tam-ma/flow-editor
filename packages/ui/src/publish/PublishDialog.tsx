@@ -49,7 +49,7 @@ const FAILED: Record<PublishStep, string> = {
   fetch: "It could not get the newest flows from GitHub.",
   check: "The checks could not be run.",
   review: "The review could not be done.",
-  prepare: "The review was done, but the pull request could not be prepared.",
+  prepare: "The pull request could not be prepared.",
   push: "Sending its branch to GitHub did not end well.",
   open: "Opening it on GitHub did not end well.",
 };

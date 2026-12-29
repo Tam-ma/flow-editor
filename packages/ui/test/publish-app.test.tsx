@@ -283,7 +283,7 @@ describe("publishing a draft", () => {
     expect(dialogEl.textContent).toContain(raw);
   });
 
-  it("doesn't say that the review failed when what comes after it did", async () => {
+  it("says nothing of the review when what comes after it failed: there may be none", async () => {
     const host = withDraft();
     const message = "GitHub does not say what else is open";
     host.publisher.before = [{ ...FAILED, step: "prepare", message }];
@@ -293,7 +293,7 @@ describe("publishing a draft", () => {
     await until("failed");
     const said = plain(screen.getByTestId("publish-failed"));
     expect(said).toBe(
-      "No pull request was opened. The review was done, but the pull request could not be prepared.",
+      "No pull request was opened. The pull request could not be prepared.",
     );
     const dialogEl = screen.getByTestId("publish");
     expect(dialogEl.textContent).toContain(`Prepare the pull request: ${message}`);
