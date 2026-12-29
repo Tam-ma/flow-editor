@@ -744,6 +744,37 @@ describe("restarting into it", () => {
     expect(host.restarts).toBe(1);
   });
 
+  it("never answered for a restart that was stopped during the last look, it stays stopped", async () => {
+    const { host, clock, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    const unreserve = host.unreserve.bind(host);
+    let asked = 0;
+    host.unreserve = (token) => (asked++ ? unreserve(token) : new Promise(() => {}));
+    let reads = 0;
+    let read = () => {};
+    updates.page({
+      work: () => page.work,
+      freeze: () => () => {},
+      open: () => (reads++ ? new Promise((done) => (read = () => done([]))) : Promise.resolve([])),
+    });
+    page.work = { unsaved: ["sample.review 1.2.0"], running: null };
+    await updates.restart();
+    page.work = { unsaved: [], running: null };
+    const restarting = updates.restart();
+    await settle();
+    expect([state().kind, reads]).toEqual(["waiting", 2]);
+    updates.cancelRestart();
+    read();
+    await restarting;
+    await clock.pass(3 * RELEASE_MS);
+    expect(state()).toEqual({ kind: "ready", release: NEW });
+    // Other work comes and goes: nothing restarts by itself, and the hold is let go of.
+    updates.setWork({ unsaved: ["sample.review 1.2.0"], running: null });
+    updates.setWork({ unsaved: [], running: null });
+    await settle();
+    expect([state().kind, host.restarts, host.reserved]).toEqual(["ready", 0, null]);
+  });
+
   it("lost before the restart goes on, it is asked for before the next hold, and it restarts", async () => {
     const { host, clock, updates, page, state } = setup({ latest: NEW });
     await updates.check();

@@ -99,9 +99,10 @@ async function apiJson<T>(
   return (await parseJsonBody(res, `GitHub API ${method} ${path}`)) as T;
 }
 
+const plain = (text: string): string => text.replaceAll("\r\n", "\n");
+
 /** Whether its page says this. GitHub may give the text back with its own line ends. */
-const says = (release: GitHubRelease, body: string): boolean =>
-  (release.body ?? "").replaceAll("\r\n", "\n") === body;
+const says = (release: GitHubRelease, body: string): boolean => plain(release.body ?? "") === body;
 
 /**
  * Validates that an existing release is a draft owned by this workflow for `expectedTag` and
@@ -421,7 +422,7 @@ export async function publishRelease(
     throw new Error(`found ${existing.length} existing releases for ${tag}; refusing to publish`);
   }
 
-  const body = `${readFileSync(notesFile, "utf8").trimEnd()}\n\n${marker}`;
+  const body = `${plain(readFileSync(notesFile, "utf8")).trimEnd()}\n\n${marker}`;
   let release: GitHubRelease;
   if (existing.length === 1) {
     release = existing[0]!;
@@ -527,11 +528,12 @@ export async function publishRelease(
   const makeLatest: "true" | "false" =
     currentLatest === null || marksLatest(tag, currentLatest) ? "true" : "false";
 
-  // 9. Re-verify tag SHA, draft ownership/tag_name, and exact uploaded asset set immediately
-  // before publishing.
+  // 9. Re-verify tag SHA, draft ownership/tag_name, notes, and exact uploaded asset set
+  // immediately before publishing.
   await verifyTagPointsToSha(client, tag, expectedSha);
   release = await getReleaseById(client, releaseId);
   assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
+  if (!says(release, body)) throw new Error(`the notes of release ${releaseId} (${tag}) changed`);
   assertDraftAssetsMatch(release, expectedFiles, localFiles, uploadedAssets, digestObserved);
 
   // 10. Publish by numeric release ID.

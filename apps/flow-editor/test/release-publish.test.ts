@@ -454,6 +454,28 @@ describe("publishRelease", () => {
     expect(state.log.filter((e) => e.method === "PATCH")).toHaveLength(1);
   });
 
+  it("publishes nothing when the notes change before the end", async () => {
+    const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
+    const { client, state } = makeMockGitHub({
+      onRequest(method, url, st) {
+        if (method !== "GET" || !url.endsWith("/releases/latest")) return;
+        st.releases[0]!.body = `Something else.\n\n${WORKFLOW_DRAFT_MARKER}`;
+      },
+    });
+    const run = { client, tag: "v0.2.0", expectedSha: SHA, assetsDir, notesFile };
+    await expect(publishRelease({ ...run, pubkey: KEY.pub })).rejects.toThrow(/notes .* changed/);
+    expect(state.releases[0]?.draft).toBe(true);
+  });
+
+  it("takes a file of notes with other line ends", async () => {
+    const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
+    writeFileSync(notesFile, "one\r\ntwo\r\n");
+    const { client, state } = makeMockGitHub({ existingReleases: [makeDraft()] });
+    const run = { client, tag: "v0.2.0", expectedSha: SHA, assetsDir, notesFile };
+    await publishRelease({ ...run, pubkey: KEY.pub });
+    expect(state.releases[0]?.body).toBe(`one\ntwo\n\n${WORKFLOW_DRAFT_MARKER}`);
+  });
+
   it("uploads and publishes nothing when a resumed draft does not take the notes", async () => {
     const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
     const { client, state } = makeMockGitHub({

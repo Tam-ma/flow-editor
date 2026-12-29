@@ -2010,7 +2010,7 @@ exit 3"#,
             .args(["-NoProfile", "-Command"])
             .arg(
                 "Get-CimInstance Win32_Process | \
-                 Select-Object ProcessId,ParentProcessId,CreationDate,CommandLine | \
+                 Select-Object ProcessId,ParentProcessId,CreationDate,Name,CommandLine | \
                  ConvertTo-Json -Compress",
             )
             .output()
@@ -2038,15 +2038,14 @@ exit 3"#,
         fn left(&self) -> usize {
             self.list().len()
         }
-        /// Those that are still there: number, parent and command line.
+        /// Those that are still there.
         fn list(&self) -> Vec<String> {
             let all = all_processes();
             let left = all.iter().filter(|p| self.0.contains(&key(p)));
             left.map(|p| {
-                format!(
-                    "{} of {}: {}",
-                    p["ProcessId"], p["ParentProcessId"], p["CommandLine"]
-                )
+                let runs = scripts(p["CommandLine"].as_str().unwrap_or_default());
+                let (id, of, name) = (&p["ProcessId"], &p["ParentProcessId"], &p["Name"]);
+                format!("{id} of {of}: {name} {runs}")
             })
             .collect()
         }
@@ -2066,8 +2065,7 @@ exit 3"#,
         fn left(&self) -> usize {
             processes(&self.0)
         }
-        /// Those that are still there: number, parent, state and program. Not the rest of the
-        /// line, which may hold all of the environment.
+        /// Those that are still there.
         fn list(&self) -> Vec<String> {
             let out = std::process::Command::new("ps")
                 .args(["-axEww", "-o", "pid=,ppid=,stat=,command="])
@@ -2075,9 +2073,32 @@ exit 3"#,
                 .unwrap();
             let text = String::from_utf8_lossy(&out.stdout).into_owned();
             let left = text.lines().filter(|l| l.contains(&self.0));
-            left.map(|l| l.split_whitespace().take(5).collect::<Vec<_>>().join(" "))
-                .collect()
+            left.map(|l| {
+                let start: Vec<_> = l.split_whitespace().take(3).collect();
+                format!("{}: {}", start.join(" "), scripts(l))
+            })
+            .collect()
         }
+    }
+
+    /// The names of the scripts in a command line, which tell one Node from another. Nothing else of
+    /// it is printed: there may be a secret in it, or in the environment behind it.
+    #[cfg(any(target_os = "macos", windows))]
+    fn scripts(line: &str) -> String {
+        let names = line
+            .split_whitespace()
+            .take_while(|w| !w.contains('='))
+            .map(|w| w.trim_matches('"').rsplit(['/', '\\']).next().unwrap_or(w))
+            .filter(|n| [".js", ".mjs", ".cjs"].iter().any(|e| n.ends_with(e)));
+        names.collect::<Vec<_>>().join(" ")
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn only_the_names_of_scripts_are_told() {
+        let line = "7 1 S /a/node --key abc /b/gateway.mjs \"C:\\d\\main.js\" K=/x/s.js /y/t.js";
+        assert_eq!(scripts(line), "gateway.mjs main.js");
+        assert_eq!(scripts("7 1 S node"), "");
     }
 
     /// The folders of this process's runs that are still there, a little after their end: a

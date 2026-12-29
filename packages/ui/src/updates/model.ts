@@ -402,10 +402,11 @@ export class Updates {
 
   /**
    * Waits until the host answered to that. An answer may be lost, and nothing else may ever change:
-   * so after a while the person is told, who may go back, and the host is asked again.
+   * so after a while the person is told, who may go back, and the host is asked again. A restart
+   * that was stopped, which `seq` says, only has its hold let go of: it waits and says nothing.
    */
-  private async letGo(release: Release, token = this.unreleased): Promise<void> {
-    const seq = this.restartSeq;
+  private async letGo(seq: number, release: Release, token = this.unreleased): Promise<void> {
+    if (seq !== this.restartSeq) void this.release(token);
     while (seq === this.restartSeq) {
       let stop = () => {};
       const late = new Promise<boolean>((done) => {
@@ -487,7 +488,7 @@ export class Updates {
         }
         for (const point of named(open)) this.agreed.add(point);
       }
-      await this.letGo(release);
+      await this.letGo(seq, release);
       if (seq !== this.restartSeq) return;
       let token: string;
       try {
@@ -508,7 +509,7 @@ export class Updates {
       const last = await this.open();
       if (this.isNew(last)) late = { open: last };
       if (late || seq !== this.restartSeq) {
-        await this.letGo(this.ready ?? release, token);
+        await this.letGo(seq, this.ready ?? release, token);
         if (seq !== this.restartSeq) return;
         continue;
       }
@@ -523,7 +524,7 @@ export class Updates {
       const still = whyNot(this.pageOf.work());
       if (still.length) {
         releasePage();
-        await this.letGo(this.ready ?? release, token);
+        await this.letGo(seq, this.ready ?? release, token);
         if (seq !== this.restartSeq) return;
         const latestRelease = this.ready ?? release;
         const now = whyNot(this.pageOf.work());

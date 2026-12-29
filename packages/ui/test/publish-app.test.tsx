@@ -1621,9 +1621,12 @@ describe("the note of a publish", () => {
     await until("going-on");
     expect(screen.queryByTestId("publish-check")).toBe(null);
     // GitHub's answer was lost.
+    const points = vi.spyOn(host.publisher, "openPoints");
     await host.publisher.read(job);
     await until("noted");
     expect(screen.queryByTestId("going-on")).toBe(null);
+    // This window didn't know that publish, but what must still be fixed may be another list now.
+    expect(points).toHaveBeenCalled();
     expect(screen.getByTestId("note").textContent).toContain("doesn't know how this publish ended");
     expect(label()).toBe("Look on GitHub…");
   });
