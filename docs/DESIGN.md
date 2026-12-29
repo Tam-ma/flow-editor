@@ -978,7 +978,9 @@ only when the whole run has ended, for that waits until the gateway has read it.
 that ended is fetched once for each attempt. What GitHub does not say, or says in two ways, is "not
 known", with the reason and the run. It is asked again by itself only while
 a commit that is known to be on `main` is being deployed, every 20 seconds. A pull request is not
-followed: whatever else may have changed is seen with "Look again".
+followed: whatever else may have changed is seen with "Look again". Above that stand only
+"Publishing" and "Live": a version can be published in another way than with this app, so nothing
+says that it was checked or reviewed.
 
 **Live** is said only where the product reads what is deployed to it. The same answer brings
 `flows.json` of `main` as it is at that moment, and each target there has `read_by_product`, with a

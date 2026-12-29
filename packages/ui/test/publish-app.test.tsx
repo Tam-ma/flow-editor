@@ -482,6 +482,9 @@ describe("publishing a draft", () => {
       await within(screen.getByTestId("publish")).findByRole("button", { name: "#5" }),
     );
     expect(host.publisher.calls).toContain("open pull 5");
+    // Nobody knows here how it was published, so nothing says that it was checked or reviewed.
+    const stages = [...screen.getByTestId("stages").children].map((li) => li.textContent);
+    expect(stages).toEqual(["Publishing", "Live"]);
   });
 });
 
