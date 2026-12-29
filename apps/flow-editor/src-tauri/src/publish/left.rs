@@ -42,6 +42,9 @@ pub enum Unkept {
     /// It is there and can be read. Only nobody can say whether it still is after the computer
     /// went off without a word.
     Unsure(io::Error),
+    /// It is there and can be read, and so is a copy of the one that it replaced, which could not be
+    /// removed. `unsure` as above.
+    Copied { why: io::Error, unsure: bool },
 }
 
 impl From<io::Error> for Unkept {
@@ -58,6 +61,8 @@ pub struct Unnoted {
     pub unsure: bool,
     /// Nobody can say whether it is: it could not be read.
     pub unread: bool,
+    /// It is as it should be, and an older copy of it is still there.
+    pub copied: bool,
 }
 
 /// Why a note, or their folder, could not be read, which says nothing of what is there.
@@ -78,24 +83,26 @@ fn unread(e: impl std::fmt::Display) -> io::Error {
 
 impl<E: Into<Unkept>> From<E> for Unnoted {
     fn from(e: E) -> Self {
-        let (e, unsure) = match e.into() {
-            Unkept::Unwritten(e) => (e, false),
-            Unkept::Unsure(e) => (e, true),
+        let (e, unsure, copied) = match e.into() {
+            Unkept::Unwritten(e) => (e, false, false),
+            Unkept::Unsure(e) => (e, true, false),
+            Unkept::Copied { why, unsure } => (why, unsure, true),
         };
         Unnoted {
             why: e.to_string(),
             unsure,
-            unread: e.get_ref().is_some_and(|e| e.is::<Unread>()),
+            unread: !copied && e.get_ref().is_some_and(|e| e.is::<Unread>()),
+            copied,
         }
     }
 }
 
 /// Writes a file, whole or not at all, in a folder that only this user can read. It is on the disk
 /// when this returns well. `install` gives the written one its name.
-fn write(
+fn write<E: Into<Unkept>>(
     file: &Path,
     text: &[u8],
-    install: impl FnOnce(&Path) -> io::Result<()>,
+    install: impl FnOnce(&Path) -> Result<(), E>,
 ) -> Result<(), Unkept> {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let dir = file.parent().unwrap_or(Path::new("."));
@@ -103,22 +110,31 @@ fn write(
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let count = COUNT.fetch_add(1, Ordering::Relaxed);
     let next = dir.join(format!(".{name}.{}-{count}.next", std::process::id()));
-    let done = (|| -> io::Result<()> {
+    let done = (|| -> Result<(), Unkept> {
         let mut to = fs::File::create_new(&next)?;
         io::Write::write_all(&mut to, text)?;
         to.sync_all()?;
         drop(to);
-        install(&next)
+        install(&next).map_err(E::into)
     })();
     // Where a file can't be renamed as a new one, it has both names now.
     let _ = fs::remove_file(&next);
-    done?;
+    let copied = match done {
+        Err(Unkept::Copied { why, .. }) => Some(why),
+        done => done.map(|()| None)?,
+    };
     // From here on it is the new one that is read, whatever goes wrong.
     #[cfg(unix)]
-    fs::File::open(dir)
-        .and_then(|dir| dir.sync_all())
-        .map_err(Unkept::Unsure)?;
-    Ok(())
+    let synced = fs::File::open(dir).and_then(|dir| dir.sync_all());
+    #[cfg(not(unix))]
+    let synced = io::Result::Ok(());
+    match copied {
+        Some(why) => Err(Unkept::Copied {
+            why,
+            unsure: synced.is_err(),
+        }),
+        None => synced.map_err(Unkept::Unsure),
+    }
 }
 
 /// Gives a file its name in place of the one that has it.
@@ -149,13 +165,23 @@ fn put_instead(
     next: &Path,
     file: &Path,
     is_meant: impl FnOnce(&Path) -> io::Result<bool>,
-) -> io::Result<()> {
-    let put = |held: &Path| Ok(is_meant(held)? && put_new(next, file).map(|()| true)?);
-    match take(file, put)? {
+) -> Result<(), Unkept> {
+    let mut is_put = false;
+    let put = |held: &Path| {
+        if is_meant(held)? {
+            put_new(next, file)?;
+            is_put = true;
+        }
+        Ok(is_put)
+    };
+    match take(file, put) {
+        // Only the old one could not be removed.
+        Err(why) if is_put => Err(Unkept::Copied { why, unsure: false }),
+        Err(e) => Err(e.into()),
         // It went away meanwhile.
-        None => put_new(next, file),
-        Some(true) => Ok(()),
-        Some(false) => Err(io::Error::other(CHANGED)),
+        Ok(None) => Ok(put_new(next, file)?),
+        Ok(Some(true)) => Ok(()),
+        Ok(Some(false)) => Err(io::Error::other(CHANGED).into()),
     }
 }
 
@@ -547,6 +573,8 @@ fn as_spelled(entry: &OsStr) -> String {
 /// Removes an ordinary file, and nothing else that has its name by now. One that is gone already is
 /// as good.
 fn remove(file: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    tests::stuck(file)?;
     if !is_ordinary(file)? {
         return Ok(());
     }
@@ -698,7 +726,7 @@ impl Notes {
             return Ok(());
         }
         write(&file, &next, |next| match was {
-            None => put_new(next, &file),
+            None => Ok(put_new(next, &file)?),
             Some(was) => {
                 let was = written(was)?;
                 put_instead(next, &file, |held| {
@@ -1122,11 +1150,20 @@ impl Notes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     thread_local! {
         /// An entry whose reading fails in this test.
         static UNREAD_ENTRY: RefCell<Option<OsString>> = const { RefCell::new(None) };
+        /// Whether no held file can be removed in this test.
+        static STUCK: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub fn stuck(file: &Path) -> io::Result<()> {
+        match STUCK.get() && file.file_name().and_then(held_name).is_some() {
+            true => Err(io::Error::other("this file can't be removed")),
+            false => Ok(()),
+        }
     }
 
     pub fn unread(name: &OsStr) -> io::Result<()> {
@@ -1325,6 +1362,55 @@ mod tests {
             assert!(file.is_symlink());
             assert_eq!(fs::read(&theirs).unwrap(), written(&said).unwrap());
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_note_whose_old_copy_cannot_be_removed_is_written_and_the_person_can_move_the_copy() {
+        let name = format!("flow-editor-copied-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        let notes = Notes(Some(dir.clone()));
+        let version = |id: &str| Version {
+            folder: "lite".into(),
+            id: id.into(),
+            version: "1.1.0".into(),
+        };
+        let note = Note {
+            publish: "one".into(),
+            branch: version("sample-pack").branch(),
+            versions: vec![version("sample-pack")],
+            commit: "d".repeat(40),
+            never: None,
+            opened: None,
+            changed: false,
+        };
+        let said = Note {
+            never: Some(Never::Refused),
+            ..note.clone()
+        };
+        notes.keep(&note, None).unwrap();
+        STUCK.set(true);
+        let unnoted = Unnoted::from(notes.keep(&said, Some(&note)).unwrap_err());
+        STUCK.set(false);
+        assert!(unnoted.copied && !unnoted.unsure && !unnoted.unread);
+        assert_eq!(unnoted.why, "this file can't be removed");
+        let file = notes.file(Place::Unfinished, &note.commit).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), written(&said).unwrap());
+        // The copy is listed with its place, and holds every publish only until it is moved.
+        let other = [version("other-pack")];
+        assert_eq!(notes.free(&other).unwrap_err().message, NO_NOTE);
+        let (shown, _) = notes.all();
+        let [copy] = &shown.iter().filter(|l| l.is_held()).collect::<Vec<_>>()[..] else {
+            panic!("{shown:?}")
+        };
+        assert_eq!((shown.len(), copy.broken), (2, Some(Broken::NoNote)));
+        let copy = PathBuf::from(copy.path.as_ref().unwrap());
+        assert_eq!(fs::read(&copy).unwrap(), written(&note).unwrap());
+        fs::rename(&copy, dir.join("moved")).unwrap();
+        assert!(notes.free(&other).is_ok());
+        let (shown, _) = notes.all();
+        assert_eq!((shown.len(), shown[0].never), (1, said.never));
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -382,6 +382,10 @@ export function PublishDialog(props: Props) {
 /** What is said of a note that is there and can be read, and may be gone after a crash. */
 const UNSURE = "the app couldn't confirm that the note was saved on this computer";
 
+/** What is said when the note is as it should be, and the one before it is still there too. */
+const COPIED =
+  "An older copy of the note could not be removed, and nothing can be published while it is there. Below you see where it is. Move it to another folder yourself, and then look again.";
+
 /**
  * That the note does not say that no pull request was opened, or may not say it for long; or, when
  * nobody knows that, that it is not there as it should be.
@@ -392,12 +396,17 @@ const NotNoted = ({ of }: { of: PublishFailure }) =>
       {fateOf(of) === "unknown"
         ? of.unnoted.unsure
           ? `This publish was noted, but ${UNSURE}, so later nothing here may say that it was started.`
-          : of.unnoted.unread
-            ? "Its note on this computer could not be read, so nobody can say whether it is as it should be. Look on GitHub before you publish it again."
-            : "Its note on this computer is missing or was changed, so later nothing here may say that this publish was started. Look on GitHub before you publish it again."
+          : of.unnoted.copied
+            ? "This publish was noted."
+            : of.unnoted.unread
+              ? "Its note on this computer could not be read, so nobody can say whether it is as it should be. Look on GitHub before you publish it again."
+              : "Its note on this computer is missing or was changed, so later nothing here may say that this publish was started. Look on GitHub before you publish it again."
         : of.unnoted.unsure
           ? `That was noted, but ${UNSURE}, so later it may not say it.`
-          : "That could not be noted on this computer, so later the note will not say it."}
+          : of.unnoted.copied
+            ? "That was noted."
+            : "That could not be noted on this computer, so later the note will not say it."}
+      {of.unnoted.copied ? ` ${COPIED}` : null}
       <Details>{sentence(of.unnoted.why)}</Details>
     </div>
   ) : null;
@@ -434,7 +443,10 @@ function Opened(props: {
             ? "Its note could not be removed from this computer, so it is shown again."
             : unnoted.unsure
               ? `What was opened was noted, but ${UNSURE}.`
-              : "What was opened could not be noted on this computer."}
+              : unnoted.copied
+                ? "What was opened was noted."
+                : "What was opened could not be noted on this computer."}
+          {unnoted.copied ? ` ${COPIED}` : null}
           <Details>{sentence(unnoted.why)}</Details>
         </div>
       ) : null}

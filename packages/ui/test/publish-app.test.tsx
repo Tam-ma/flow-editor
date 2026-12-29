@@ -2516,6 +2516,26 @@ describe("what came of the pull request", () => {
     );
   });
 
+  it("does not call a note unwritten when only its older copy could not be removed", async () => {
+    const why = "the file is in use";
+    const unnoted = { why, unsure: false, unread: false, copied: true };
+    const says = (noted: string) => {
+      const said = screen.getByTestId("unnoted");
+      expect(plain(said)).toBe(
+        `${noted} An older copy of the note could not be removed, and nothing can be published while it is there. Below you see where it is. Move it to another folder yourself, and then look again.`,
+      );
+      expect(said.textContent).toContain("The file is in use.");
+    };
+    await ends({ ...opened, contents: "other", unnoted });
+    says("What was opened was noted.");
+    cleanup();
+    await ends({ ...FAILED, step: "open", message: "x", unnoted, fate: "no-pull" });
+    says("That was noted.");
+    cleanup();
+    await ends({ ...FAILED, step: "open", message: "x", unnoted, fate: "unknown" });
+    says("This publish was noted.");
+  });
+
   it("says what it knows when that could not be noted, of its own note only", async () => {
     const files = ["local/sample.one/1.0.1.json"];
     const own = noteOf({ branch: BRANCH, commit: "a".repeat(40), files });

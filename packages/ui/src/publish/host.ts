@@ -162,6 +162,8 @@ export interface Unnoted {
   unsure: boolean;
   /** Nobody can say whether it is as it should be: it could not be read. */
   unread: boolean;
+  /** It is as it should be, and an older copy of it is still there. */
+  copied?: boolean;
 }
 
 /** Why a publish did not end well. */
