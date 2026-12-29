@@ -279,6 +279,11 @@ export interface PublishNotes {
    * when it was loaded again meanwhile.
    */
   busy: boolean;
+  /**
+   * No editor could change them while they were read. Else one that is just being written over may be
+   * missing.
+   */
+  sure: boolean;
   notes: PublishNote[];
 }
 

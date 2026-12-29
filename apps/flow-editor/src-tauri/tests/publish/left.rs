@@ -830,6 +830,11 @@ fn a_note_says_while_another_editor_may_be_at_it() {
     // Another one that only looks at the same time is not taken for a publish.
     reads.lock_shared().unwrap();
     assert!(over());
+    // Then a note that is missing is gone, and not while somebody may be writing one over.
+    assert!(other.publisher.listed().sure);
+    reads.unlock().unwrap();
+    reads.lock().unwrap();
+    assert!(!other.publisher.listed().sure);
     reads.unlock().unwrap();
     other.publisher.stop(std::time::Duration::from_secs(10));
     w.publisher.stop(std::time::Duration::from_secs(10));

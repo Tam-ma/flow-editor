@@ -108,6 +108,8 @@ export class MemoryPublisher implements PublishHost {
     { id: "claude", name: "Claude Code", why: null, chosen: false, personal: false },
     { id: "codex", name: "Codex", why: null, chosen: false, personal: false },
   ];
+  /** Whether nobody else can change the notes while they are read. */
+  sure = true;
   /** What must still be fixed, by file. */
   points: OpenPoint[] = [];
   /** What the last yes said of the review. */
@@ -257,7 +259,7 @@ export class MemoryPublisher implements PublishHost {
 
   async unfinished(): Promise<PublishNotes> {
     const notes = this.left.filter((n) => n.place === "unfinished" || blocks(n));
-    return { busy: this.job !== null && !this.isOver(), notes };
+    return { busy: this.job !== null && !this.isOver(), sure: this.sure, notes };
   }
 
   async earlier(): Promise<PublishNote[]> {

@@ -499,7 +499,7 @@ describe("a publish", () => {
       expect(s.getLeft(), how).toEqual([other]);
       expect(seen[0]).toEqual([other]);
       // Only what was asked for before still has it.
-      answer({ busy: false, notes: how === "is older" ? [NOTE, other] : [other] });
+      answer({ busy: false, sure: true, notes: how === "is older" ? [NOTE, other] : [other] });
       await new Promise((f) => setTimeout(f, 5));
       expect(s.getLeft(), how).toEqual([other]);
       // Another note in its place is another one.
@@ -979,7 +979,7 @@ describe("a publish", () => {
     vi.useFakeTimers();
     // A publish goes on that this window does not know.
     void s.refresh();
-    answers[0]?.({ busy: true, notes: [] });
+    answers[0]?.({ busy: true, sure: true, notes: [] });
     await vi.advanceTimersByTimeAsync(1);
     expect(s.goesOn()).toBe(true);
     expect(answers).toHaveLength(2);
@@ -988,11 +988,11 @@ describe("a publish", () => {
     expect(answers).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(20);
     expect(answers).toHaveLength(3);
-    answers[2]?.({ busy: false, notes: [NOTE] });
+    answers[2]?.({ busy: false, sure: true, notes: [NOTE] });
     await vi.advanceTimersByTimeAsync(0);
     expect([s.goesOn(), s.getLeft()]).toEqual([false, [NOTE]]);
     // It comes after all, and says how it was before.
-    answers[1]?.({ busy: true, notes: [] });
+    answers[1]?.({ busy: true, sure: true, notes: [] });
     await vi.advanceTimersByTimeAsync(LOOK_MS);
     expect([s.goesOn(), s.getLeft()]).toEqual([false, [NOTE]]);
     expect(answers).toHaveLength(3);
@@ -1044,7 +1044,7 @@ describe("a publish", () => {
     const { host, s } = session();
     host.unfinished = () =>
       new Promise((f) => {
-        setTimeout(() => f({ busy: true, notes: [NOTE] }), 1.5 * LOOK_MS);
+        setTimeout(() => f({ busy: true, sure: true, notes: [NOTE] }), 1.5 * LOOK_MS);
       });
     vi.useFakeTimers();
     // Whoever waits for the list goes on after a while.
@@ -1070,7 +1070,7 @@ describe("a publish", () => {
     host.left = [NOTE];
     const before = slow();
     expect(await s.forget(NOTE, () => {})).toBe(null);
-    late[0]?.({ busy: false, notes: [NOTE] });
+    late[0]?.({ busy: false, sure: true, notes: [NOTE] });
     await before;
     expect(s.getLeft()).toEqual([]);
     // A publish ends meanwhile, with a note.
@@ -1080,7 +1080,7 @@ describe("a publish", () => {
     const during = slow();
     await s.confirm(YES);
     await until("failed");
-    late[1]?.({ busy: false, notes: [] });
+    late[1]?.({ busy: false, sure: true, notes: [] });
     await during;
     expect(s.getLeft()).toHaveLength(1);
   });

@@ -386,6 +386,8 @@ enum Reply {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Listed {
     pub busy: bool,
+    /// None could be written over or removed while they were read: one that is missing is gone.
+    pub sure: bool,
     pub notes: Vec<Left>,
 }
 
@@ -626,8 +628,8 @@ impl Publisher {
     /// first: when none does, the notes are read after its end.
     pub fn listed(&self) -> Listed {
         let busy = self.is_busy();
-        let notes = self.places().1.all();
-        Listed { busy, notes }
+        let (notes, sure) = self.places().1.all();
+        Listed { busy, sure, notes }
     }
 
     /// The other notes of earlier versions of the app. They can take long to read, so nothing waits

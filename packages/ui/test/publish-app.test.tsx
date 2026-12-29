@@ -2068,6 +2068,26 @@ describe("the note of a publish", () => {
     await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
   });
 
+  it("that is missing while the notes are in use is not said to be gone before it is known", async () => {
+    const host = await noted(own);
+    await until("noted");
+    // It has another name for a moment, and only one that shares the lock can tell.
+    host.publisher.left = [];
+    host.publisher.sure = false;
+    const looks = vi.spyOn(host.publisher, "unfinished");
+    act(() => void window.dispatchEvent(new Event("focus")));
+    // It is looked for again by itself.
+    await waitFor(() => expect(looks.mock.calls.length).toBeGreaterThan(2));
+    expect(state()).toBe("noted");
+    expect(screen.queryByTestId("forgotten")).toBe(null);
+    host.publisher.sure = true;
+    await until("forgotten");
+    // Then nothing is asked any more.
+    looks.mockClear();
+    await new Promise((f) => setTimeout(f, 20));
+    expect(looks).not.toHaveBeenCalled();
+  });
+
   it("that is gone without a click here is not said to be forgotten", async () => {
     const GONE =
       "The note is gone. Another editor window may have published this version, or forgotten the note. Look on GitHub. See its pull requests on GitHub";

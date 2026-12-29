@@ -939,11 +939,12 @@ impl Notes {
         all
     }
 
-    /// The same as it is shown, soon: nothing in it waits for a note of an earlier version.
-    pub fn all(&self) -> Vec<Left> {
+    /// The same as it is shown, soon: nothing in it waits for a note of an earlier version. And
+    /// whether no editor could change one of this version meanwhile, which is held for a moment then.
+    pub fn all(&self) -> (Vec<Left>, bool) {
         self.recover();
         // None starts to publish while they are read.
-        let (busy, _none) = self.busy();
+        let (busy, none) = self.busy();
         let mut all = self.now();
         for left in &mut all {
             let open = left.pull.is_none() && left.never.is_none() && left.broken.is_none();
@@ -953,7 +954,7 @@ impl Notes {
                 left.path = dir.map(|d| d.join(SENDING).display().to_string());
             }
         }
-        all
+        (all, none.is_some())
     }
 
     /// The other notes of earlier versions, which hold nothing. To read them can take long.
@@ -1186,7 +1187,7 @@ mod tests {
             fs::write(&file, "a note").unwrap();
             UNREAD_ENTRY.set(Some(held.into()));
             assert_eq!(free(), Err(UNREAD.into()), "{place:?}");
-            let shown = notes.all();
+            let (shown, _) = notes.all();
             assert_eq!((shown.len(), &*shown[0].id), (1, ""), "{shown:?}");
             assert_eq!(shown[0].broken, Some(Broken::Unread));
             UNREAD_ENTRY.set(None);

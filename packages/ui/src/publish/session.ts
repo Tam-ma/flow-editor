@@ -207,6 +207,8 @@ export class PublishSession {
   /** The notes of publishes: those of this version, with all that holds a publish, and the rest. */
   private current: PublishNote[] = [];
   private earlier: PublishNote[] = [];
+  /** Those of the first that stay as they were, until nobody can be changing them. */
+  private kept: ReadonlySet<string> = new Set();
   /** Both of them. */
   private left: PublishNote[] = [];
   /**
@@ -230,13 +232,21 @@ export class PublishSession {
     const pauseMs = () => host.pauseMs ?? PAUSE_MS;
     this.currentReading = new Reading(
       () => host.unfinished(),
-      ({ busy, notes }, again) => {
-        this.current = notes;
+      ({ busy, sure, notes }, again) => {
+        const at = (n: PublishNote) => `${n.place} ${n.name}`;
+        // One that is missing or can't be read may be written over just now: it stays as it was.
+        const read = new Set(notes.filter((n) => n.broken !== "unread").map(at));
+        const kept = sure ? [] : this.current.filter((n) => !read.has(at(n)));
+        this.kept = new Set(kept.map(at));
+        this.current = [...notes.filter((n) => !this.kept.has(at(n))), ...kept];
         // What went on when it began may be over when something was told since.
         this.busy = again || this.isUnderWay() ? null : busy;
         this.list();
       },
-      (known) => !(known && this.busy === false) && !this.isUnderWay(),
+      (known) => {
+        const settled = known && this.busy === false && this.kept.size === 0;
+        return !settled && !this.isUnderWay();
+      },
       pauseMs,
     );
     this.earlierReading = new Reading(
@@ -305,7 +315,7 @@ export class PublishSession {
   /**
    * Reads the notes again: another editor may have changed them. Those of this version are read
    * until it is over when the host is at a publish that this window does not follow, or nobody knows
-   * whether it is. Nobody waits for the others.
+   * whether it is, and until it is known of each one whether it is gone. Nobody waits for the others.
    */
   async refresh() {
     void this.earlierReading.refresh();

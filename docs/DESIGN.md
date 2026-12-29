@@ -923,7 +923,10 @@ reads the notes again when the person comes back to it, when the dialog opens, a
 was refused, since another editor may have changed them. When they were to be read again while that
 is done, it is done once more after it. A reading that is not answered in ten seconds may be lost,
 so the window asks again; an answer that comes later still counts, unless a later question was
-answered before it. It goes on asking until an answer was taken, whatever it knew before. The notes
+answered before it. It goes on asking until an answer was taken, whatever it knew before.
+A list that is read while an editor writes may miss a note that is just being written over, or not
+be able to read it. So the host says whether it shared the lock, and without that the window keeps
+such a note as it was and asks again: only a list under the lock says that a note is gone. The notes
 of earlier versions are read beside that, on their own: the host reads those once at a time, and
 then only for the last who asked. A note that was just forgotten or set aside leaves the list at
 that moment, by its name and its contents, whether the list can be read again or not, and an answer
