@@ -368,8 +368,19 @@ pub fn release_unreserve<R: Runtime>(
     })
 }
 
-/// Installs what was downloaded and starts the new version: only with the token of the hold and
-/// the page's word, read with the page frozen, that nothing is unsaved. On Windows the installer
+/// Whether what is `ready` is the version that the person was told: a download in the background
+/// may have put a newer one in its place since.
+fn is_told(ready: &str, told: &str) -> Result<(), HostError> {
+    if ready == told {
+        Ok(())
+    } else {
+        Err(busy("a newer version is ready"))
+    }
+}
+
+/// Installs what was downloaded and starts the new version: only with the token of the hold, the
+/// version that the person was told and the page's word, read with the page frozen, that nothing
+/// is unsaved. On Windows the installer
 /// takes over and ends the editor; on macOS the app is replaced in place and started again. When
 /// the install fails, runs and publishes may start again.
 #[tauri::command]
@@ -377,6 +388,7 @@ pub async fn release_restart<R: Runtime>(
     app: AppHandle<R>,
     pending: State<'_, Pending>,
     token: String,
+    version: String,
     nothing_unsaved: bool,
 ) -> Result<(), HostError> {
     with_work(&app, |work| {
@@ -387,7 +399,10 @@ pub async fn release_restart<R: Runtime>(
                 .unwrap()
                 .as_ref()
                 .ok_or_else(|| HostError::new(ErrorKind::Missing, "the update is not downloaded"))
-                .and_then(|(update, bytes)| update.install(bytes).map_err(io))
+                .and_then(|(update, bytes)| {
+                    is_told(&update.version, &version)?;
+                    update.install(bytes).map_err(io)
+                })
         })
     })?;
     app.restart()
@@ -569,6 +584,16 @@ mod tests {
         assert_eq!(installs.get(), 1);
         // Installed: held until the editor ends.
         assert!(runs.held.get());
+    }
+
+    #[test]
+    fn only_the_version_that_was_told_is_installed() {
+        assert!(is_told("0.3.0", "0.3.0").is_ok());
+        let refused = is_told("0.4.0", "0.3.0").unwrap_err();
+        assert_eq!(
+            (refused.kind, &*refused.message),
+            (ErrorKind::Busy, "a newer version is ready")
+        );
     }
 
     #[test]

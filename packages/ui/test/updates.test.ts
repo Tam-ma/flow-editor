@@ -352,9 +352,11 @@ describe("restarting into it", () => {
   it("asks the host only with the token of its hold and the word that nothing is unsaved", async () => {
     const { host, updates } = setup({ latest: NEW });
     await updates.check();
-    await expect(host.restart("made-up", true)).rejects.toThrow("no restart was asked for");
+    await expect(host.restart("made-up", NEW.version, true)).rejects.toThrow(
+      "no restart was asked for",
+    );
     await host.reserve("mine");
-    await expect(host.restart("mine", false)).rejects.toMatchObject({ kind: "busy" });
+    await expect(host.restart("mine", NEW.version, false)).rejects.toMatchObject({ kind: "busy" });
     expect(host.reserved).toBeNull();
     expect(host.restarts).toBe(0);
     await updates.restart();
@@ -904,6 +906,39 @@ describe("restarting into it", () => {
     expect(state()).toEqual({ kind: "ready", release: newer });
     host.reserve = reserve;
     await updates.restart();
+    expect(host.restarted).toEqual(["9.9.9"]);
+  });
+
+  it("never installs another version than the one it named", async () => {
+    const { host, clock, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const newer = { ...NEW, version: "9.9.9" };
+    host.latest = newer;
+    const download = host.download.bind(host);
+    let arrive = () => {};
+    host.download = async (progress) => {
+      await new Promise<void>((done) => (arrive = done));
+      return download(progress);
+    };
+    const looking = updates.check();
+    await settle();
+    // The newer one is there just before the host gets to the restart.
+    const restart = host.restart.bind(host);
+    let asked = 0;
+    host.restart = async (token, version, nothingUnsaved) => {
+      expect(state()).toEqual({ kind: "restarting", release: asked ? newer : NEW });
+      if (!asked++) arrive();
+      await looking;
+      return restart(token, version, nothingUnsaved);
+    };
+    await updates.restart();
+    expect([host.restarted, host.reserved]).toEqual([[], null]);
+    expect(state()).toEqual({
+      kind: "waiting",
+      release: newer,
+      why: ["A newer version is ready."],
+    });
+    await clock.pass(RETRY_MS);
     expect(host.restarted).toEqual(["9.9.9"]);
   });
 

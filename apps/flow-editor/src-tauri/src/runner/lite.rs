@@ -1965,6 +1965,7 @@ exit 3"#,
             .args(["-axEww", "-o", "command"])
             .output()
             .unwrap();
+        assert!(out.status.success(), "ps didn't say what is there");
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         text.lines().filter(|l| l.contains(of)).count()
     }
@@ -2065,6 +2066,7 @@ exit 3"#,
                 .args(["-axEww", "-o", "pid=,ppid=,stat=,command="])
                 .output()
                 .unwrap();
+            assert!(out.status.success(), "ps didn't say what is there");
             let text = String::from_utf8_lossy(&out.stdout).into_owned();
             let left = text.lines().filter(|l| l.contains(&self.0));
             left.map(|l| {

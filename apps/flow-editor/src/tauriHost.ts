@@ -97,7 +97,8 @@ const release: ReleaseHost = {
     return call<void>("release_download", { progress: channel });
   },
   reserve: (token) => call<void>("release_reserve", { token }),
-  restart: (token, nothingUnsaved) => call<void>("release_restart", { token, nothingUnsaved }),
+  restart: (token, version, nothingUnsaved) =>
+    call<void>("release_restart", { token, version, nothingUnsaved }),
   unreserve: (token) => call<void>("release_unreserve", { token }),
   firstRun: () => call<boolean>("release_first_run"),
   sawFirstRun: () => call<void>("release_saw_first_run"),

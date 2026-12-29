@@ -104,13 +104,14 @@ export class MemoryRelease implements ReleaseHost {
     this.reserved = token;
   }
 
-  async restart(token: string, nothingUnsaved: boolean) {
+  async restart(token: string, version: string, nothingUnsaved: boolean) {
     if (!this.reserved || token !== this.reserved)
       throw new HostError("invalid", "no restart was asked for");
     this.reserved = null;
     if (!nothingUnsaved) throw new HostError("busy", "there are unsaved changes");
     const downloaded = this.downloaded;
     if (!downloaded) throw new Error("no update was downloaded");
+    if (downloaded.version !== version) throw new HostError("busy", "a newer version is ready");
     this.fail("restart");
     this.restarts++;
     this.restarted.push(downloaded.version);

@@ -40,11 +40,12 @@ export interface ReleaseHost {
    */
   reserve(token: string): Promise<void>;
   /**
-   * Installs what was downloaded and starts the new version, with the token of the hold and the
-   * page's word, read with the page frozen, that nothing is unsaved. Refused otherwise; when it
-   * fails, the host lets go of its hold.
+   * Installs what was downloaded and starts the new version, with the token of the hold, the
+   * version that the person was told and the page's word, read with the page frozen, that nothing
+   * is unsaved. Refused otherwise, as `busy` when a newer version is ready by now; when it fails,
+   * the host lets go of its hold.
    */
-  restart(token: string, nothingUnsaved: boolean): Promise<void>;
+  restart(token: string, version: string, nothingUnsaved: boolean): Promise<void>;
   /**
    * Lets go of the hold: runs and publishes may start again. From then on the host refuses to hold
    * by this token, also when that was asked before and arrives only now.
@@ -596,7 +597,7 @@ export class Updates {
       this.stopNext?.();
       this.stopNext = null;
       try {
-        await this.host.restart(token, true);
+        await this.host.restart(token, latestRelease.version, true);
       } catch (e) {
         releasePage();
         // It may never have reached the host, which lets go by itself otherwise.
@@ -606,7 +607,7 @@ export class Updates {
         this.set({
           kind: "failed",
           during: "restart",
-          release: latestRelease,
+          release: this.newest(latestRelease),
           ...plain("restart", e),
         });
       }
