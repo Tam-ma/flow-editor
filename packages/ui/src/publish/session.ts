@@ -51,7 +51,7 @@ export interface PublishJob {
   unread: string | null;
   /** The person's yes went to the host, so there may be a pull request until the host says more. */
   sent: boolean;
-  /** The host still asks what was answered already, so a cancel may come before that answer. */
+  /** The host goes on as if it had not been told, so it may be told to end, once more too. */
   still: boolean;
   /** The flows checkout and the source it was started from, when it was started here. */
   from: { checkout: string; source: string | null } | null;
@@ -282,6 +282,7 @@ export class PublishSession {
     for (let looks = 0; ; looks++) {
       let state: PublishState | null = null;
       let unread: string | null = null;
+      const told = this.told;
       try {
         state = await inTime(this.host.read(id));
       } catch (e) {
@@ -309,7 +310,10 @@ export class PublishSession {
         this.keepFound(state);
         // It asks again, so nothing was sent with the last yes.
         const sent = this.job.sent && state.state !== "confirm";
-        this.set({ state, unread, sent, still: false, telling: this.told !== null });
+        // What is left is a cancel that came before any question. When a look that began after it
+        // finds the publish going on, it may have been lost.
+        const telling = this.told !== null;
+        this.set({ state, unread, sent, still: telling && told === this.told, telling });
         if (isOver(state)) {
           void this.refresh();
           return true;
@@ -333,7 +337,8 @@ export class PublishSession {
     for (const { file, text } of this.job?.versions ?? []) {
       const findings = review?.findings.filter((f) => f.file === file) ?? [];
       if (text !== undefined && findings.length) found.set(file, { text, findings });
-      else found.delete(file);
+      // Nobody knows what is left of what was found before.
+      else if (!review?.history) found.delete(file);
     }
     this.found = found;
   }

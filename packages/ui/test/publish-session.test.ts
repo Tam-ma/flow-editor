@@ -474,6 +474,100 @@ describe("a publish", () => {
     }
   });
 
+  it("keeps what was found in a file when nobody knows what is left of it", async () => {
+    const { host, s, until } = session();
+    const at = { file: version.file, pointer: "/title", change: "", earlier: false };
+    const found: ReviewFinding = { ...at, severity: "must_fix", message: "It is short." };
+    host.found = { ...cleanReview(), findings: [found] };
+    await s.start(ROOT, request, [{ ...version, text: "{}" }]);
+    await until("confirm");
+    const again = async (ask: number) => {
+      await s.review("claude");
+      await waitFor(() => expect(s.getState()?.state).toMatchObject({ plan: { ask } }));
+      return s.getFound().size;
+    };
+    expect(s.getFound().size).toBe(1);
+    host.found = { ...cleanReview(), history: "It could not be read." };
+    expect(await again(2)).toBe(1);
+    host.found = cleanReview();
+    expect(await again(3)).toBe(0);
+  });
+
+  it("can be cancelled again when a cancel was lost before the question", async () => {
+    const { host, s, state, until, start } = session();
+    await start();
+    await until("confirm");
+    const question = state()!;
+    // Another one, which is checked for a while.
+    await s.cancel();
+    await until("cancelled");
+    let now: PublishState = { state: "working", step: "check", said: null };
+    at(host, () => now);
+    void start();
+    await until("working");
+    const cancel = vi.fn<(job: string) => Promise<void>>(never);
+    host.cancel = cancel;
+    const still = (is: string) =>
+      waitFor(() =>
+        expect(s.getState()).toMatchObject({ still: true, telling: true, state: { state: is } }),
+      );
+    void s.cancel();
+    expect(s.getState()).toMatchObject({ still: false, telling: true });
+    // It goes on, and may be told again.
+    await still("working");
+    void s.cancel();
+    await still("working");
+    expect(cancel).toHaveBeenCalledTimes(2);
+    // It asks: there is no yes while a cancel may be on its way, and one more cancel.
+    now = question;
+    await still("confirm");
+    const confirm = vi.fn(never);
+    host.confirm = confirm;
+    await s.confirm(YES);
+    expect(confirm).not.toHaveBeenCalled();
+    cancel.mockImplementationOnce(async () => {
+      now = { state: "cancelled" };
+    });
+    await s.cancel();
+    await until("cancelled");
+    expect(cancel).toHaveBeenCalledTimes(3);
+    expect(s.getState()).toMatchObject({ still: false, telling: false });
+  });
+
+  it("offers to cancel again only after a look that began later", async () => {
+    const { host, s, until, start } = session();
+    const checking: PublishState = { state: "working", step: "check", said: null };
+    at(host, () => checking);
+    void start();
+    await until("working");
+    // A look is on its way when it is cancelled, and says how it was before.
+    const answers: ((state: PublishState) => void)[] = [];
+    const read = vi.fn(() => new Promise<PublishState>((r) => answers.push(r)));
+    host.read = read;
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    host.cancel = vi.fn(never);
+    void s.cancel();
+    host.read = () => new Promise(() => {});
+    for (const answer of answers) answer(checking);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.getState()).toMatchObject({ still: false, telling: true });
+  });
+
+  it("does not take the offer to cancel again back while it goes on", async () => {
+    const { host, s, until, start } = session();
+    at(host, () => ({ state: "working", step: "check", said: null }));
+    void start();
+    await until("working");
+    // The looks of the start go on until those of the cancel begin.
+    host.pauseMs = 5;
+    host.cancel = vi.fn(never);
+    const seen: (boolean | undefined)[] = [];
+    void s.cancel();
+    s.subscribe(() => seen.push(s.getState()?.still));
+    await waitFor(() => expect(seen.length).toBeGreaterThan(8));
+    expect(seen.slice(seen.indexOf(true))).not.toContain(false);
+  });
+
   it("does not ask again when the host is seen at its question right after a cancel", async () => {
     const { host, s, state, until, start } = session();
     await start();

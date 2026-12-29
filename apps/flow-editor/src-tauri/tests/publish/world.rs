@@ -176,6 +176,11 @@ if any(a in ("push", "fetch", "ls-remote") for a in args):
     # Somebody else sends the very same just before.
     if "push" in args and (home / "twice").exists():
         subprocess.run([git, *args], capture_output=True)
+    # It works, and what git says of it arrives otherwise.
+    if "push" in args and (home / "push-says").exists():
+        subprocess.run([git, *args], capture_output=True)
+        sys.stdout.write((home / "push-says").read_text("utf-8").replace("TO", args[-1]))
+        sys.exit(0)
 # The time of every commit.
 if (home / "date").exists():
     date = (home / "date").read_text("utf-8")
@@ -386,7 +391,7 @@ impl World {
         Request {
             summary: "a better card".into(),
             flows: vec![self.chosen(FILE, "The card says more.\n\nIt is longer too.")],
-            agent: None,
+            agent: Some("claude".into()),
             reference: vec![],
         }
     }

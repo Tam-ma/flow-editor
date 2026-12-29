@@ -392,7 +392,13 @@ fn read_lines(
                 (part.len() + usize::from(end.is_some()), end.is_some())
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => break,
+            Err(e) => {
+                // What came so far may be taken for all of it.
+                queue.push(Output::Note {
+                    text: format!("the rest of what the runner wrote could not be read: {e}"),
+                });
+                break;
+            }
         };
         from.consume(used);
         if !flooded && !queue.count(used as u64) {
@@ -720,6 +726,29 @@ pub mod tests {
                 Output::Exit { code: Some(0) }
             ]
         );
+    }
+
+    #[test]
+    fn what_cannot_be_read_to_its_end_is_not_taken_for_all_of_it() {
+        struct Breaks(&'static [u8]);
+        impl Read for Breaks {
+            fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
+                match self.0.read(to)? {
+                    0 => Err(io::Error::other("made up")),
+                    n => Ok(n),
+                }
+            }
+        }
+        let queue = Queue {
+            waiting: Mutex::default(),
+            changed: Condvar::new(),
+            limits: LIMITS,
+        };
+        let from = BufReader::new(Breaks(b"whole\nhal"));
+        read_lines(from, &queue, |text| Output::Line { text }, || ());
+        let all = queue.take(Duration::ZERO);
+        assert_eq!(all[0], line("whole"));
+        assert!(all.iter().any(|o| matches!(o, Output::Note { .. })));
     }
 
     #[test]

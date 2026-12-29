@@ -590,23 +590,17 @@ impl Past {
         let one = left::lock(&dir).map_err(failed)?;
         let file = dir.join(NOTE);
         self.damages = last_damage(&dir, &self.damages).map_err(failed)?;
-        let mut damaged = false;
-        self.kept = match left::text_of_any_size(&file).map_err(failed)? {
-            Some(text) => {
-                let kept = left::read::<Vec<Old>>(&text);
-                match kept.filter(|k| k.iter().all(Old::fits)) {
-                    Some(kept) => kept,
-                    None => {
-                        self.damages = damaged_again(&dir).map_err(failed)?;
-                        set_aside(&file, "damaged").map_err(failed)?;
-                        // What is found now is noted all the same, in a note of its own.
-                        damaged = true;
-                        vec![]
-                    }
-                }
-            }
-            None => vec![],
-        };
+        let text = left::text_of_any_size(&file).map_err(failed)?;
+        // It was there a moment ago, by the last damage.
+        let text = text.ok_or_else(|| failed(io::Error::other("the note is gone")))?;
+        let kept = left::read::<Vec<Old>>(&text).filter(|k| k.iter().all(Old::fits));
+        let damaged = kept.is_none();
+        if damaged {
+            self.damages = damaged_again(&dir).map_err(failed)?;
+            set_aside(&file, "damaged").map_err(failed)?;
+        }
+        // What is found now is noted all the same, in a note of its own.
+        self.kept = kept.unwrap_or_default();
         for new in &self.unnoted {
             let id = ident(&new.finding);
             match self.kept.iter_mut().find(|old| ident(&old.finding) == id) {
@@ -696,8 +690,9 @@ const NEEDED: &str = "findings.review-needed";
 const LOST: &str = "What earlier reviews found was damaged on this computer, so it needs a review";
 
 /// Which damage of the note was the last, by a number that is made up for each: beside the note, so
-/// that a review from before is told apart from one that was asked for after it. The first one is
-/// there before anything is noted, so that it is never missing without a reason.
+/// that a review from before is told apart from one that was asked for after it. An earlier version
+/// of the app counts on from it, so it is a number that fits there. The first one is written right
+/// after an empty note, so that neither is ever missing without a reason.
 const DAMAGES: &str = "findings.damages";
 
 /// Whether that is there. When nobody can say, one is needed.
@@ -706,41 +701,48 @@ fn is_needed(dir: Option<&PathBuf>) -> bool {
 }
 
 /// The number of the last damage, under the lock of the notes. `before` is the one that was read here
-/// last, or empty. One that is no number, or is missing where it was or where anything is noted, is
-/// itself a damage: nobody can say which reviews were asked for after the last one, so none was.
+/// last, or empty. One that is no number is itself a damage, and so is a number without the note, or
+/// one that is missing where it was or where anything is noted: nobody can say what was found, or
+/// which reviews were asked for after the last damage, so none was.
 fn last_damage(dir: &Path, before: &str) -> io::Result<String> {
     let file = dir.join(DAMAGES);
-    if !left::is_no_note(&file) {
-        match left::text(&file)?.map(String::from_utf8) {
-            Some(Ok(id)) if left::is_hash(&id) => return Ok(id),
-            Some(_) => {}
-            None => {
-                let noted = left::is_there(&dir.join(NOTE))? || left::is_there(&dir.join(NEEDED))?;
-                if before.is_empty() && !noted {
-                    return numbered(&file);
-                }
-            }
+    let there = left::is_there(&file)?;
+    let noted = left::is_there(&dir.join(NOTE))?;
+    let text = if left::is_no_note(&file) {
+        None
+    } else {
+        left::text(&file)?.and_then(|t| String::from_utf8(t).ok())
+    };
+    let last = text.filter(|t| t.parse::<u64>().is_ok_and(|n| n.to_string() == *t));
+    match last {
+        Some(last) if noted => return Ok(last),
+        None if there => {
+            left::write(&dir.join(NEEDED), b"")?;
+            set_aside(&file, "set-aside")?;
         }
+        None if before.is_empty() && !noted && !left::is_there(&dir.join(NEEDED))? => {
+            return numbered(dir)
+        }
+        _ => {}
     }
-    left::write(&dir.join(NEEDED), b"")?;
-    if left::is_there(&file)? {
-        set_aside(&file, "set-aside")?;
-    }
-    numbered(&file)
+    damaged_again(dir)
 }
 
 /// Notes that something was damaged, under a number of its own. That a review is needed is noted
 /// first: until one is done again, a yes to a review from before is not taken.
 fn damaged_again(dir: &Path) -> io::Result<String> {
     left::write(&dir.join(NEEDED), b"")?;
-    numbered(&dir.join(DAMAGES))
+    numbered(dir)
 }
 
-/// Writes a new number of a damage.
-fn numbered(file: &Path) -> io::Result<String> {
-    let random = [(); 4].map(|_| RandomState::new().hash_one(0));
-    let id = random.map(|n| format!("{n:016x}")).concat();
-    left::write(file, id.as_bytes())?;
+/// Writes a new number of a damage, after a note when there is none.
+fn numbered(dir: &Path) -> io::Result<String> {
+    if !left::is_there(&dir.join(NOTE))? {
+        left::write(&dir.join(NOTE), &left::noted(&Vec::<Old>::new())?)?;
+    }
+    // Half of what fits: an earlier version adds one for each damage that it finds.
+    let id = (RandomState::new().hash_one(0) >> 1).to_string();
+    left::write(&dir.join(DAMAGES), id.as_bytes())?;
     Ok(id)
 }
 
@@ -812,8 +814,8 @@ pub(super) struct Asked {
     damages: Option<String>,
 }
 
-/// Has the flows reviewed, by the agent that was chosen or the first that is ready. `last` is the
-/// review before, and what it was asked. Only a cancel ends it without one to show.
+/// Has the flows reviewed by `wanted`, the agent that the person was shown, and by no other. `last`
+/// is the review before, and what it was asked. Only a cancel ends it without one to show.
 pub(super) fn review(
     shell: &Shell,
     finder: &super::tools::Finder,
@@ -827,6 +829,7 @@ pub(super) fn review(
     let mut asked_now = false;
     let known = damages.clone();
     let made = (|| -> Result<Review, End> {
+        let wanted = wanted.ok_or("no agent was chosen to review it")?;
         let reviewer = Reviewer::find(shell, finder, wanted)?;
         let personal = reviewer.personal;
         let about = about(flows, before, reference)

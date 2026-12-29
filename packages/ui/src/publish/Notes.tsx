@@ -76,13 +76,13 @@ const NONE = "This publish was started, and no pull request was opened for it.";
 
 /** How a pull request was opened that is to be looked at: with what, and by whom. */
 export function openedAs({ contents, stranger }: Pick<PublishOpened, "contents" | "stranger">) {
-  const account = "by another account than the one you said yes to.";
+  const account = "GitHub didn't name the account you said yes to.";
   if (contents === "reviewed") return `opened with what was reviewed, but ${account}`;
   const what =
     contents === "other"
       ? "opened, but not with what was reviewed."
       : "opened, and GitHub didn't say whether with what was reviewed.";
-  return stranger ? `${what} It was opened ${account}` : what;
+  return stranger ? `${what} ${account}` : what;
 }
 
 /** What a note says, as far as it can be read. */
@@ -90,7 +90,7 @@ function saysOf({ id, busy, broken, never, pull, contents, stranger }: PublishNo
   if (broken === "unread") return "A note can't be read right now. Try again.";
   if (broken === "no-note")
     return id === ""
-      ? "Something in the app's folder is where a folder of notes belongs, and is no folder."
+      ? "Something in the app's folder is where a folder of notes belongs, and is no folder, or only a link to one."
       : "Something in the app's folder has the name of a note and can't be read as one.";
   if (broken) return "The note of a publish is damaged, so nobody can say which one it was.";
   if (busy) return BUSY[busy];

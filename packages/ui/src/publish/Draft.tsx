@@ -166,6 +166,8 @@ export function Draft(props: {
   const summary = line ?? summaryOf(main ? noteOf(main) : "");
   const ready =
     !!info &&
+    // Who gets the files is seen first.
+    !!props.agents &&
     !held &&
     !pull &&
     !saving &&
@@ -245,8 +247,8 @@ export function Draft(props: {
     // What was written for the open flow is for the version it was saved as.
     const sent = now.map((c, i) => ({ ...c, note: noteOf(i === 0 && main ? main : c).trim() }));
     const request = requestOf(host, from.source, summary.trim(), sent).then((r) =>
-      // Another one than the host would take, as far as that is known here.
-      agent && (picked || (before && agent.id !== before.id)) ? { ...r, agent: agent.id } : r,
+      // The one that is shown, also when it is the one remembered: another window may change that.
+      agent ? { ...r, agent: agent.id } : r,
     );
     const versions = sent.map(({ folder, id, version, file, title, note, changes, text }) => ({
       ...{ folder, id, version, file, note, changes, text },
@@ -442,8 +444,14 @@ function AgentPick(props: {
   if (!agent) {
     return (
       <div className="banner-note warn" role="note" data-testid="no-agent">
-        <strong>There is nobody to review it.</strong> A coding agent on this computer does that,
-        and none is ready:
+        {agents.length ? (
+          <>
+            <strong>There is nobody to review it.</strong> A coding agent on this computer does
+            that, and none is ready:
+          </>
+        ) : (
+          <strong>Which coding agent could review it can't be found out now.</strong>
+        )}
         <ul>
           {agents.map((a) => (
             <li key={a.id}>

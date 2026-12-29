@@ -18,7 +18,7 @@ export interface PublishRequest {
   summary: string;
   /** The first gives the pull request its name. */
   flows: ChosenVersion[];
-  /** The agent to review with, from now on; else the one chosen before, or the first ready one. */
+  /** The agent to review with, from now on: the one that is shown. Without one nobody reviews it. */
   agent?: string;
   /**
    * What a review needs to judge them, each with its name: the schema, and what they name of the
@@ -178,7 +178,7 @@ export interface PublishOpened {
   pull: PullRef;
   /** By what GitHub answered when it was opened. */
   contents: PullContents;
-  /** GitHub named another account than the one that was said yes to. */
+  /** GitHub did not name the account that was said yes to: it named another one, or none. */
   stranger?: boolean;
   /** Why the note on this computer is not as it should be. */
   unnoted?: string | null;
@@ -214,7 +214,7 @@ export interface PublishNote {
   pull: number | null;
   /** What that was opened with. */
   contents: PullContents | null;
-  /** GitHub named another account than the one that was said yes to. */
+  /** GitHub did not name the account that was said yes to: it named another one, or none. */
   stranger: boolean;
   /**
    * With "no-note", what has its name, or is where their folder belongs, can never be read as one:

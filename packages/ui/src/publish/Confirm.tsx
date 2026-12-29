@@ -128,7 +128,9 @@ export function Confirm(props: {
   /** The agent that made this review, or was to make it; another one only when it is not ready. */
   const same = agents?.find((a) => a.id === review.agent);
   const ready = same?.why === null ? same : agents?.find((a) => a.why === null);
-  const next = ready?.id ?? review.agent ?? agents?.[0]?.id ?? "claude";
+  /** Named on the button, unless it is the one that is asked again. Without any there is no asking. */
+  const who = ready ?? (review.agent ? undefined : agents?.[0]);
+  const next = who?.id ?? review.agent;
   const several = versions.length > 1;
   const finding = (f: ReviewFinding) => {
     const i = review.findings.indexOf(f);
@@ -273,11 +275,11 @@ export function Confirm(props: {
           <button
             type="button"
             className="primary"
-            onClick={() => props.onReview(next)}
-            disabled={telling}
+            onClick={() => next && props.onReview(next)}
+            disabled={telling || !next}
             data-testid="publish-review"
           >
-            {ready && ready !== same ? `Review it again with ${ready.name}` : "Review it again"}
+            {who && who !== same ? `Review it again with ${who.name}` : "Review it again"}
           </button>
         ) : must && !unreviewed ? (
           <button
@@ -293,11 +295,11 @@ export function Confirm(props: {
           <button
             type="button"
             className="primary"
-            onClick={() => props.onReview(next)}
-            disabled={telling}
+            onClick={() => next && props.onReview(next)}
+            disabled={telling || !next}
             data-testid="publish-review"
           >
-            {ready ? `Review it with ${ready.name}` : "Try the review again"}
+            {who ? `Review it with ${who.name}` : "Try the review again"}
           </button>
         ) : (
           <button

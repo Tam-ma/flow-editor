@@ -414,6 +414,7 @@ function Part(
           step={state.step}
           said={state.said}
           telling={job?.telling ?? false}
+          still={job?.still ?? false}
           onCancel={() => void session.cancel()}
           onClose={onClose}
         />
@@ -552,6 +553,8 @@ function Working(props: {
   step: PublishStep;
   said: string | null;
   telling: boolean;
+  /** It goes on though it was told to end: it may be told again. */
+  still: boolean;
   onCancel: () => void;
   onClose: () => void;
 }) {
@@ -570,7 +573,11 @@ function Working(props: {
         </p>
       </Details>
       <div className="dialog-actions">
-        <button type="button" onClick={props.onCancel} disabled={late || props.telling}>
+        <button
+          type="button"
+          onClick={props.onCancel}
+          disabled={late || (props.telling && !props.still)}
+        >
           Cancel
         </button>
         <button type="button" onClick={props.onClose}>

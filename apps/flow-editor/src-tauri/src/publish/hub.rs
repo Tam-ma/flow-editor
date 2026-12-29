@@ -234,16 +234,33 @@ impl<'a> Copy<'a> {
 
     /// Makes a branch at the commit, and says whether it did: git is content with one that is at
     /// this very commit already, which another publish made. One that is anywhere else makes this
-    /// fail.
+    /// fail, and so does an answer that says neither of this very branch: it may be there then.
     pub fn create(&self, name: &str, commit: &str) -> Result<bool, End> {
         let lease = format!("--force-with-lease=refs/heads/{name}:");
         let to = format!("{commit}:refs/heads/{name}");
-        let args = ["push", "--porcelain", "--no-verify", &lease, "origin", &to];
+        // Only `-v` makes git name a branch that was there already.
+        let args = [
+            "push",
+            "-v",
+            "--porcelain",
+            "--no-verify",
+            &lease,
+            "origin",
+            &to,
+        ];
         let said = self.remote(&args)?;
         if !said.ok() {
             return Err(format!("the branch could not be sent: {}", said.why()).into());
         }
-        Ok(said.out.lines().any(|l| l.starts_with("*\t")))
+        let says = |sign: &str| {
+            let line = format!("{sign}\t{to}\t[");
+            said.out.lines().any(|l| l.starts_with(&line))
+        };
+        match (says("*"), says("=")) {
+            (true, false) => Ok(true),
+            (false, true) => Ok(false),
+            _ => Err("git did not say whether it made the branch".into()),
+        }
     }
 }
 

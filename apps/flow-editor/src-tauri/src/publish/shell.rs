@@ -342,7 +342,10 @@ impl Shell {
                     }
                     Output::Cut { .. } | Output::Note { .. } => {
                         process.stop();
-                        return Err(format!("{name} wrote more than was expected").into());
+                        return Err(format!(
+                            "{name} wrote more than was expected, or not all of it could be read"
+                        )
+                        .into());
                     }
                 }
             }

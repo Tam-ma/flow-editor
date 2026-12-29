@@ -140,6 +140,8 @@ fn stops_at_what_the_check_says_and_names_it() {
         ("REFUSE", "the check found 1 problem"),
         ("PRODUCT", "failed"),
         ("PARTIAL", "did not run everything"),
+        ("ODDSTATUS", "did not run everything"),
+        ("SILENT", "did not run everything"),
         ("EXTRA", "extra.txt"),
         ("OTHERCOMMIT", "another commit"),
     ] {
@@ -174,6 +176,24 @@ fn tells_the_check_the_name_of_the_branch_when_it_takes_one() {
         report.unwrap().problems,
         [format!("{BRANCH} was looked at, on purpose")]
     );
+    // One that does not even say what it takes is not run without the name.
+    w.push("tools/no-help", "x");
+    let (said, _) = w.fails();
+    assert!(said.contains("does not say what it can do"), "{said}");
+}
+
+#[test]
+fn settings_of_the_checkout_that_cannot_be_read_are_not_taken_for_none() {
+    let w = World::new("broken-settings");
+    let file = w.checkout().join(".git").join("config");
+    let mut text = fs::read_to_string(&file).unwrap();
+    text.push_str("[author\n");
+    fs::write(&file, text).unwrap();
+    let state = w.rest(w.start());
+    let State::Failed { message, .. } = &state else {
+        panic!("{state:?}")
+    };
+    assert!(message.contains("settings of git"), "{message}");
 }
 
 #[test]

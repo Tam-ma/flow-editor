@@ -308,16 +308,9 @@ fn says_which_agents_are_ready_and_takes_the_one_that_was_chosen() {
     w.publisher.cancel(job).unwrap();
     w.until(job, |s| matches!(s, State::Cancelled));
 
-    let nobody_chose = || fs::remove_file(w.dir.join("data/publishes/agent")).unwrap();
-    nobody_chose();
-    // One that nobody is signed in to counts as none, and the next one is taken.
+    // One that nobody is signed in to counts as none, and no other is taken in its place.
     fs::write(w.gh("claude-signed-out"), "").unwrap();
     assert_eq!(ready(&w), is(false, true));
-    let (job, plan) = w.asked();
-    assert_eq!(plan.review.agent.as_deref(), Some("codex"));
-    w.publisher.cancel(job).unwrap();
-    w.until(job, |s| matches!(s, State::Cancelled));
-    // But not in place of the one that was chosen.
     let mut request = w.request();
     request.agent = Some("claude".into());
     let job = starts(&w.publisher, w.setup(), request).unwrap();
@@ -332,13 +325,8 @@ fn says_which_agents_are_ready_and_takes_the_one_that_was_chosen() {
     w.publisher.cancel(job).unwrap();
     w.until(job, |s| matches!(s, State::Cancelled));
 
-    nobody_chose();
     fs::write(w.gh("codex-signed-out"), "").unwrap();
-    let why = w.asked().1.review.why.unwrap();
-    assert!(
-        why.contains("Claude Code") && why.contains("Codex"),
-        "{why}"
-    );
+    assert_eq!(ready(&w), is(false, false));
     // None of them is there at all.
     let mut finder = w.setup().finder;
     finder
@@ -496,7 +484,59 @@ fn says_when_another_account_was_used_the_last_time() {
     assert!(matches!(w.yes(job, &plan), State::Opened { .. }));
     w.hub(&["branch", "-D", BRANCH]);
     fs::write(w.gh("login"), "\"other\"").unwrap();
-    assert_eq!(w.asked().1.was.as_deref(), Some("someone"));
+    let (job, plan) = w.asked();
+    assert_eq!(plan.was.as_deref(), Some("someone"));
+    stop(&w, job);
+    // When nobody can say which one it was, the person is asked too, also about the same one.
+    fs::write(w.gh("login"), "\"someone\"").unwrap();
+    let file = w.dir.join("data/publishes/account");
+    for bad in [&b""[..], b"\xff"] {
+        fs::write(&file, bad).unwrap();
+        let (job, plan) = w.asked();
+        let was = plan.was.unwrap_or_default();
+        assert!(was.contains("can't be read"), "{was}");
+        stop(&w, job);
+    }
+}
+
+#[test]
+fn an_agent_that_the_person_was_not_shown_gets_nothing() {
+    let w = World::new("agent-not-shown");
+    let remembered = w.dir.join("data/publishes/agent");
+    // Another editor chooses Codex once this one has started with Claude.
+    fs::write(w.gh("agent-pause"), "").unwrap();
+    let job = w.start();
+    fs::write(&remembered, "codex").unwrap();
+    fs::remove_file(w.gh("agent-pause")).unwrap();
+    assert_eq!(w.plan(job).review.agent.as_deref(), Some("claude"));
+    stop(&w, job);
+    // Without one, the one that is remembered is not asked either, nor any that is ready.
+    fs::write(&remembered, "codex").unwrap();
+    let before = reviews(&w).len();
+    let mut request = w.request();
+    request.agent = None;
+    let job = starts(&w.publisher, w.setup(), request).unwrap();
+    let plan = w.plan(job);
+    let why = plan.review.why.clone().unwrap_or_default();
+    assert!(why.contains("no agent was chosen"), "{why}");
+    assert_eq!(reviews(&w).len(), before);
+    // It can be chosen at the question.
+    w.publisher.review(job, plan.ask, "claude").unwrap();
+    assert_eq!(w.next(job, plan.ask).review.why, None);
+    stop(&w, job);
+}
+
+#[test]
+fn codex_is_not_asked_when_nobody_can_say_what_it_can_do() {
+    let w = World::new("no-features");
+    fs::write(w.gh("no-features"), "").unwrap();
+    let mut request = w.request();
+    request.agent = Some("codex".into());
+    let job = starts(&w.publisher, w.setup(), request).unwrap();
+    let why = w.plan(job).review.why.unwrap_or_default();
+    assert!(why.contains("does not say what it can do"), "{why}");
+    assert!(!w.gh("reviews").exists());
+    stop(&w, job);
 }
 
 #[test]
@@ -512,15 +552,12 @@ fn remembers_the_agent_that_was_chosen() {
         w.publisher.cancel(job).unwrap();
         w.until(job, |s| matches!(s, State::Cancelled));
     };
-    let (job, plan) = w.asked();
-    assert_eq!(plan.review.agent.as_deref(), Some("claude"));
     assert_eq!(chosen(), (None, None), "nobody has chosen yet");
-    stops(job);
     let mut request = w.request();
     request.agent = Some("codex".into());
-    stops(starts(&w.publisher, w.setup(), request).unwrap());
+    let job = starts(&w.publisher, w.setup(), request).unwrap();
     assert_eq!(chosen(), (Some("codex"), None));
-    let (job, plan) = w.asked();
+    let plan = w.plan(job);
     assert_eq!(plan.review.agent.as_deref(), Some("codex"));
     // The choice at the question counts as well.
     w.publisher.review(job, plan.ask, "claude").unwrap();
@@ -1340,7 +1377,7 @@ fn a_last_damage_that_cannot_be_read_holds_nothing_for_good() {
         "folder" => fs::create_dir(file).unwrap(),
         text => fs::write(file, text).unwrap(),
     };
-    for (i, how) in ["", "7", "folder"].into_iter().enumerate() {
+    for (i, how) in ["", "07", "folder"].into_iter().enumerate() {
         let a = World::new(&format!("last-damage-{i}"));
         a.noted(&a.publisher);
         let dir = a.dir.join("data/merges");
@@ -1398,6 +1435,99 @@ fn a_last_damage_that_is_gone_is_a_new_one() {
         assert_eq!(fresh.review.history, None);
         assert!(matches!(a.yes(job, &fresh), State::Opened { .. }));
     }
+}
+
+/// `a`, which found nothing, while another editor found what must be fixed in the very same file.
+fn found_since(name: &str) -> (World, &'static str, Plan) {
+    let a = World::new(name);
+    let job = a.start_with(a.watched());
+    let plan = a.plan(job);
+    let must = finding(json!("/title"), "must_fix", "It says nothing.");
+    answers(&a, json!([must]));
+    let b = a.beside();
+    let (other, _) = b.asked();
+    stop(&b, other);
+    std::mem::forget(b);
+    answers(&a, json!([]));
+    (a, job, plan)
+}
+
+#[test]
+fn what_was_found_and_is_gone_is_not_taken_for_nothing() {
+    let (a, job, plan) = found_since("found-and-gone");
+    let dir = a.dir.join("data/merges");
+    let last = || fs::read_to_string(dir.join("findings.damages")).unwrap();
+    let first = last();
+    fs::remove_file(dir.join("findings.json")).unwrap();
+    // The review from before does not let it through.
+    let State::Confirm { plan: again } = said_yes(&a, job, &plan, Answers::default()) else {
+        panic!("it was taken")
+    };
+    assert!(again.review.history.is_some());
+    assert!(dir.join("findings.review-needed").exists());
+    assert_ne!(last(), first);
+    // Gone again, between two reviews: the agent is asked anew, once, and that counts.
+    fs::remove_file(dir.join("findings.json")).unwrap();
+    let before = reviews(&a).len();
+    a.publisher.review(job, again.ask, "claude").unwrap();
+    let fresh = a.next(job, again.ask);
+    assert_eq!(reviews(&a).len(), before + 1);
+    assert_eq!(fresh.review.history, None);
+    // The same question is not asked twice, but it is after a damage.
+    fs::remove_file(dir.join("findings.json")).unwrap();
+    a.publisher.review(job, fresh.ask, "claude").unwrap();
+    let fresh = a.next(job, fresh.ask);
+    assert_eq!(reviews(&a).len(), before + 2);
+    assert!(matches!(a.yes(job, &fresh), State::Opened { .. }));
+}
+
+#[test]
+fn what_was_found_and_is_gone_right_before_the_pull_request_holds_it() {
+    let a = World::new("gone-at-last");
+    let job = a.start_with(a.watched());
+    let plan = a.plan(job);
+    // The last thing GitHub is asked is where the branch is, once it was sent.
+    a.hook("post-receive", "printf ls-remote > ../../../gh/pause");
+    a.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
+    a.paused();
+    fs::remove_file(a.dir.join("data/merges/findings.json")).unwrap();
+    fs::remove_file(a.gh("pause")).unwrap();
+    let state = a.rest(job);
+    assert!(
+        matches!(&state, State::Failed { fate: Fate::NoPull, message, .. }
+            if message.contains("was damaged on this computer")),
+        "{state:?}"
+    );
+    assert!(!a.gh("opened").exists());
+}
+
+#[test]
+fn an_earlier_version_counts_on_from_the_last_damage() {
+    let a = World::new("earlier-counts");
+    let (job, plan) = a.asked();
+    let dir = a.dir.join("data/merges");
+    let last = dir.join("findings.damages");
+    // As the released version reads it, and as it writes the one after.
+    let read = || -> u64 {
+        let text = fs::read_to_string(&last).unwrap();
+        text.trim().parse().unwrap()
+    };
+    let next = read().checked_add(1).unwrap();
+    // It finds a damage, and does the review again that is needed then.
+    fs::write(&last, next.to_string()).unwrap();
+    let State::Confirm { plan: again } = said_yes(&a, job, &plan, Answers::default()) else {
+        panic!("it was taken")
+    };
+    assert!(again.review.history.is_some());
+    a.publisher.review(job, again.ask, "claude").unwrap();
+    let fresh = a.next(job, again.ask);
+    // Its number is one like any other here.
+    assert_eq!(fresh.review.history, None);
+    assert_eq!(read(), next);
+    assert!(!dir.join("findings.set-aside-1").exists());
+    assert!(matches!(a.yes(job, &fresh), State::Opened { .. }));
 }
 
 #[test]

@@ -98,6 +98,7 @@ describe("publishing a draft", () => {
     await until("confirm");
     expect(host.publisher.request).toEqual({
       summary: "folds twice",
+      agent: "claude",
       flows: [
         {
           file: "local/sample.one/1.0.1.json",
@@ -609,6 +610,82 @@ describe("the review", () => {
     const none = await screen.findByTestId("no-agent");
     expect(none.textContent).toContain("Codex is not installed");
     expect(none.textContent).toContain("nothing is sent without a review");
+    cleanup();
+    // That they could not be looked for does not say that none is ready.
+    const unknown = withDraft();
+    unknown.publisher.agents = () => Promise.reject(new Error("no answer"));
+    await dialog(unknown);
+    const said = (await screen.findByTestId("no-agent")).textContent;
+    expect(said).toContain("can't be found out now");
+    expect(said).not.toContain("nobody to review it");
+    // Nor is one asked at the question that nobody was shown.
+    unknown.publisher.found = { ...cleanReview(), agent: null, why: "no agent was chosen" };
+    await write();
+    await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
+    click("publish-check");
+    await until("confirm");
+    expect(unknown.publisher.request?.agent).toBe(undefined);
+    expect(screen.getByTestId("publish-review")).toHaveProperty("disabled", true);
+  });
+
+  it("sends the agent that is shown along, also when it is the one remembered", async () => {
+    const host = withDraft();
+    host.publisher.reviewers = host.publisher.reviewers.map((a) => ({
+      ...a,
+      chosen: a.id === "claude",
+    }));
+    let show = () => {};
+    const agents = host.publisher.agents.bind(host.publisher);
+    host.publisher.agents = async () => {
+      const all = await agents();
+      await new Promise<void>((done) => {
+        show = done;
+      });
+      return all;
+    };
+    await dialog(host);
+    await write();
+    // Not before it is seen who gets the files.
+    await waitFor(() => expect(button("Check and review it").disabled).toBe(true));
+    show();
+    expect(await screen.findByTestId("publish-agent")).toHaveProperty("value", "claude");
+    // Another window chooses another one now.
+    host.publisher.reviewers = host.publisher.reviewers.map((a) => ({
+      ...a,
+      chosen: a.id === "codex",
+    }));
+    await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
+    click("publish-check");
+    await until("confirm");
+    expect(host.publisher.request?.agent).toBe("claude");
+  });
+});
+
+describe("what a window can't know", () => {
+  it("names flows that were not read, also when no caller is seen to be left behind", async () => {
+    const two = `${ROOT}/local/sample.two/1.0.0.json`;
+    await dialog(withDraft({ [two]: "{ not JSON" }));
+    const said = (await screen.findByTestId("publish-behind")).textContent;
+    expect(said).toContain("Not read, so a call in them would not show here: sample.two 1.0.0");
+  });
+
+  it("offers to cancel again when it goes on after a cancel", async () => {
+    const host = withDraft();
+    host.publisher.before = [{ state: "working", step: "check", said: null }];
+    host.publisher.read = async () => ({ state: "working", step: "check", said: null });
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    host.publisher.cancel = cancel;
+    await dialog(host);
+    await write();
+    await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
+    click("publish-check");
+    await until("working");
+    await waitFor(() => expect(button("Cancel").disabled).toBe(false));
+    fireEvent.click(button("Cancel"));
+    expect(button("Cancel").disabled).toBe(true);
+    await waitFor(() => expect(button("Cancel").disabled).toBe(false));
+    fireEvent.click(button("Cancel"));
+    expect(cancel).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -1731,7 +1808,9 @@ describe("the note of a publish", () => {
       const host = await noted({ ...other, ...none, place, id: "", name: "", publish: null });
       const said = await screen.findByTestId("note");
       expect(screen.queryByTestId("earlier")).toBe(null);
-      expect(plain(said)).toContain("is where a folder of notes belongs, and is no folder.");
+      expect(plain(said)).toContain(
+        "is where a folder of notes belongs, and is no folder, or only a link to one.",
+      );
       expect(plain(said)).toContain(`It is ${place}. Nothing can be published until`);
       expect(plain(said)).not.toContain(path);
       expect(said.textContent).toContain(path);
@@ -1894,14 +1973,14 @@ describe("what came of the pull request", () => {
   it("warns first when it has other contents, or when nobody knows, at once and later", async () => {
     const other = "opened, but not with what was reviewed.";
     const unknown = "opened, and GitHub didn't say whether with what was reviewed.";
-    const account = "by another account than the one you said yes to.";
+    const account = "GitHub didn't name the account you said yes to.";
     for (const [contents, stranger, says] of [
       ["other", false, other],
       ["unknown", false, unknown],
       ["reviewed", true, `opened with what was reviewed, but ${account}`],
       // Both are said, each on its own.
-      ["other", true, `${other} It was opened ${account}`],
-      ["unknown", true, `${unknown} It was opened ${account}`],
+      ["other", true, `${other} ${account}`],
+      ["unknown", true, `${unknown} ${account}`],
     ] as const) {
       const host = await ends({ ...opened, contents, stranger });
       const warned = async (id: string) => {

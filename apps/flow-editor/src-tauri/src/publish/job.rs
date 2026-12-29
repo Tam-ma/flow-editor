@@ -217,7 +217,7 @@ impl Job {
         let account = hub::sign_in(&shell)?;
         let was = notes.account().filter(|a| *a != account.login);
         let words = words(request.summary.trim(), flows);
-        let (mut agent, mut last) = (request.agent.clone().or_else(|| notes.agent()), None);
+        let (mut agent, mut last) = (request.agent.clone(), None);
         let mut tries = 0;
         loop {
             self.step(Step::Fetch);
@@ -360,6 +360,10 @@ fn whose(shell: &Shell, setup: &Setup) -> Result<String, End> {
     let checkout = plain(&setup.flows);
     let set = |name: &str| -> Result<String, End> {
         let said = shell.theirs(&checkout, &["config", "--get", name])?;
+        // 1 is its answer when there is none.
+        if !matches!(said.code, Some(0 | 1)) {
+            return Err(format!("the settings of git cannot be read: {}", said.why()).into());
+        }
         Ok(said.out.trim().to_owned())
     };
     let origin = set("remote.origin.url")?;
@@ -562,7 +566,7 @@ impl Send<'_> {
             Some(_) => Contents::Other,
             None => Contents::Unknown,
         };
-        let stranger = login.is_some_and(|l| l != *account);
+        let stranger = login.as_ref() != Some(account);
         let noted = if contents == Contents::Reviewed && !stranger {
             // What was found is done with. When that cannot be noted, it comes back with the next
             // publish of these files.

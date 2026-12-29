@@ -89,7 +89,20 @@ fn a_pull_request_with_anything_else_is_a_warning_and_stays_noted() {
             "bare",
             json!({ "head": null, "user": null, "html_url": null }),
             Contents::Unknown,
-            false,
+            true,
+        ),
+        // That GitHub names nobody does not say that it was the one who said yes.
+        (
+            "nameless",
+            json!({ "user": null }),
+            Contents::Reviewed,
+            true,
+        ),
+        (
+            "half-named",
+            json!({ "user": { "id": 1 } }),
+            Contents::Reviewed,
+            true,
         ),
         (
             "elsewhere",
@@ -1269,6 +1282,139 @@ fn a_branch_that_somebody_else_made_of_the_same_commit_is_not_taken_for_its_own(
     assert!(w.publisher.unfinished().is_empty());
     assert_eq!(w.hub(&["rev-parse", BRANCH]), plan.commit);
     assert!(!w.gh("opened").exists());
+}
+
+#[test]
+fn a_push_that_git_says_nothing_clear_of_leaves_its_note() {
+    for (i, says) in [
+        "",
+        "To GitHub\nDone\n",
+        // Half a line, of each kind.
+        "=\tTO",
+        "*\tTO\n",
+        "=\t",
+        // Another branch, whose name begins alike.
+        "=\tTO-1\t[up to date]\nDone\n",
+        "*\tTO-1\t[new branch]\nDone\n",
+        // Both cannot be.
+        "*\tTO\t[new branch]\n=\tTO\t[up to date]\nDone\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let w = World::new(&format!("push-says-{i}"));
+        fs::write(w.gh("push-says"), says).unwrap();
+        let job = w.start_with(w.watched());
+        let plan = w.plan(job);
+        let state = w.yes(job, &plan);
+        assert!(
+            matches!(
+                &state,
+                State::Failed {
+                    fate: Fate::NoPull,
+                    ..
+                }
+            ),
+            "{says:?}: {state:?}"
+        );
+        assert_eq!(w.hub(&["rev-parse", BRANCH]), plan.commit);
+        let [note] = &w.publisher.unfinished()[..] else {
+            panic!("{says:?}")
+        };
+        assert_eq!(
+            (&*note.name, note.never),
+            (&*plan.commit, Some(Never::Unasked))
+        );
+        assert!(!w.gh("opened").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_no_folder_of_notes_wherever_it_leads() {
+    use std::os::unix::fs::symlink;
+    let a = World::new("linked-folders");
+    let publishes = a.dir.join("data").join("publishes");
+    let job = a.start_with(a.watched());
+    let plan = a.plan(job);
+    a.hook("post-receive", "printf ls-remote > ../../../gh/pause");
+    a.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
+    a.paused();
+    // The branch is sent, and the folder of earlier versions leads to the notes of this one.
+    fs::remove_dir_all(&publishes).unwrap();
+    symlink(a.unfinished(), &publishes).unwrap();
+    let b = a.beside();
+    let shown = b.publisher.unfinished();
+    let [note, link] = &shown[..] else {
+        panic!("{shown:?}")
+    };
+    assert_eq!(
+        (note.place, note.busy),
+        (Place::Unfinished, Some(Busy::InUse))
+    );
+    let what = (link.place, &*link.id, link.broken);
+    assert_eq!(what, (Place::Publishes, "", Some(Broken::NoNote)));
+    // The note of the publish that goes on is not forgotten by the other name.
+    let mark = sha256(&fs::read(a.left(&plan.commit)).unwrap());
+    let forgets = b.publisher.forget(Place::Publishes, &plan.commit, &mark);
+    assert!(forgets.is_err());
+    assert!(a.left(&plan.commit).exists());
+    let e = starts(&b.publisher, b.setup(), b.request()).unwrap_err();
+    assert_eq!((e.kind, &*e.message), (ErrorKind::Io, NO_NOTE));
+    fs::remove_file(a.gh("pause")).unwrap();
+    assert!(matches!(a.rest(job), State::Opened { .. }));
+    b.publisher.set_aside(Place::Publishes, "").unwrap();
+    assert!(b.publisher.unfinished().is_empty());
+    std::mem::forget(b);
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_done_where_a_link_in_place_of_a_folder_of_notes_leads() {
+    use std::os::unix::fs::symlink;
+    for name in ["unfinished", "publishes", "merges"] {
+        let w = World::new(&format!("linked-{name}"));
+        let theirs = w.dir.join("theirs");
+        fs::create_dir_all(&theirs).unwrap();
+        // It looks like something that a crash left half written.
+        let old = fs::File::create(theirs.join(".x.json.1-0.next")).unwrap();
+        let hours = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+        old.set_modified(hours).unwrap();
+        let names = || {
+            let all = fs::read_dir(&theirs).unwrap();
+            let mut all: Vec<_> = all.map(|e| e.unwrap().file_name()).collect();
+            all.sort();
+            all
+        };
+        let before = names();
+        let (job, plan) = w.asked();
+        let dir = w.dir.join("data").join(name);
+        fs::rename(&dir, w.dir.join(name)).unwrap_or_default();
+        symlink(&theirs, &dir).unwrap();
+        // As at a start of the app.
+        let next = w.beside();
+        let shown = next.publisher.unfinished();
+        std::mem::forget(next);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0].broken, Some(Broken::NoNote), "{name}");
+        // Neither what is found nor the note of a publish is written there.
+        let good = match w.yes(job, &plan) {
+            State::Confirm { plan } => plan.review.history.is_some(),
+            state => matches!(state, State::Failed { .. }),
+        };
+        assert!(good, "{name}");
+        assert_eq!(names(), before, "{name}");
+        assert_eq!(w.branches(), "main", "{name}");
+        // Only the link is set aside.
+        w.publisher.stop(std::time::Duration::from_secs(10));
+        let place = shown[0].place;
+        w.publisher.set_aside(place, "").unwrap();
+        assert!(dir.with_extension("set-aside-1").is_symlink());
+        assert_eq!(names(), before, "{name}");
+        assert!(matches!(w.confirmed(), State::Opened { .. }), "{name}");
+    }
 }
 
 #[test]

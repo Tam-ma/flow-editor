@@ -162,8 +162,8 @@ impl Bench<'_> {
         Ok(out)
     }
 
-    /// Whether the check on main can look at the name of the branch too.
-    fn takes_branch(&self) -> bool {
+    /// Whether the check on main can look at the name of the branch too, as it says itself.
+    fn takes_branch(&self) -> Result<bool, End> {
         let script = self.copy.dir.join("tools/check.py");
         let args = [script.as_os_str(), OsStr::new("--help")];
         let run = Run {
@@ -173,8 +173,11 @@ impl Bench<'_> {
         };
         let said = self
             .shell
-            .run(self.shell.tools.get(Need::Python), &args, &run);
-        said.is_ok_and(|s| s.ok() && s.out.contains("--branch"))
+            .run(self.shell.tools.get(Need::Python), &args, &run)?;
+        if !said.ok() {
+            return Err(format!("the check does not say what it can do: {}", said.why()).into());
+        }
+        Ok(said.out.contains("--branch"))
     }
 
     /// The newest version of each flow that main has before the one that is chosen: its path and
@@ -211,7 +214,7 @@ impl Bench<'_> {
                 format!("{source}={}", p.copy.dir.display()),
             ]);
         }
-        if self.takes_branch() {
+        if self.takes_branch()? {
             args.push(format!("--branch={}", self.branch));
         }
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
@@ -287,6 +290,10 @@ impl Bench<'_> {
             });
             at != Some(&p.commit)
         });
+        // One that nothing is said of was not checked.
+        let mut fetched = products.iter();
+        let silent =
+            fetched.find(|(source, _)| !report.checks.iter().any(|p| p.source == **source));
         let why = if !report.problems.is_empty() {
             let n = report.problems.len();
             format!(
@@ -295,7 +302,10 @@ impl Bench<'_> {
             )
         } else if let Some(p) = bad("failed") {
             format!("the checks of {} at {} failed", p.repository, p.product)
-        } else if c.partial || bad("not_run").is_some() {
+        } else if c.partial
+            || silent.is_some()
+            || report.checks.iter().any(|p| p.status != "passed")
+        {
             "the check did not run everything, so it does not count".into()
         } else if !c.ok || !said.ok() {
             "the check failed".into()

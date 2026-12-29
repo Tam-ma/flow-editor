@@ -360,7 +360,11 @@ function whereOf(
     }
   }
   const how = run.conclusion ?? "unknown";
-  return { at: "unknown", why: `its deploy ended as ${how}, and has no report of this`, ...link };
+  return {
+    at: "unknown",
+    why: `its deploy ended as ${how}, and no report of this could be read`,
+    ...link,
+  };
 }
 
 /** The commit that each version came to `main` with; the first names the pull request. */

@@ -69,7 +69,7 @@ struct Kind {
     model: fn(&Shell, &Tool) -> Option<String>,
 }
 
-/// The first that is ready is used, unless the person chose one.
+/// The first that is ready is offered, unless the person chose one.
 static KINDS: [Kind; 2] = [
     Kind {
         id: "claude",
@@ -261,6 +261,10 @@ fn codex_args(shell: &Shell, tool: &Tool, q: &Question, own: &Path) -> Result<Ve
         .filter(|l| !l.contains(" removed "))
         .filter_map(|l| l.split_whitespace().next())
         .collect();
+    // Every version has some of them: with none, this is not the list of what it can do.
+    if !ACTS.iter().any(|p| known.contains(p)) {
+        return Err("Codex does not say what it can do".into());
+    }
     for part in ACTS.iter().filter(|p| known.contains(p)) {
         args.extend(["--disable".into(), (*part).into()]);
     }
@@ -388,23 +392,19 @@ impl Reviewer {
         self.kind.id
     }
 
-    /// The one that was chosen, or else the first that is ready; or why there is none.
-    pub fn find(shell: &Shell, finder: &Finder, wanted: Option<&str>) -> Result<Reviewer, String> {
-        let mut why = vec![];
-        for kind in KINDS.iter().filter(|k| wanted.is_none_or(|w| w == k.id)) {
-            match kind.ready(shell, finder) {
-                Ok((tool, name)) => {
-                    return Ok(Reviewer {
-                        kind,
-                        tool,
-                        name,
-                        personal: (kind.personal)(),
-                    })
-                }
-                Err(e) => why.push(format!("{}: {e}", kind.name)),
-            }
-        }
-        Err(why.join(" "))
+    /// The one with this id; or why it cannot review.
+    pub fn find(shell: &Shell, finder: &Finder, id: &str) -> Result<Reviewer, String> {
+        let kind = KINDS.iter().find(|k| k.id == id);
+        let kind = kind.ok_or("that agent is not known")?;
+        let (tool, name) = kind
+            .ready(shell, finder)
+            .map_err(|e| format!("{}: {e}", kind.name))?;
+        Ok(Reviewer {
+            kind,
+            tool,
+            name,
+            personal: (kind.personal)(),
+        })
     }
 
     /// Asks it. Nothing more is known of the answer than that there is one.

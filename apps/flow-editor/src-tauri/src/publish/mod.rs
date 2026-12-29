@@ -153,8 +153,8 @@ pub struct Request {
     pub summary: String,
     /// The first gives the pull request its name.
     pub flows: Vec<Chosen>,
-    /// The agent to review with, from now on; else the one that was chosen before, or the first that
-    /// is ready.
+    /// The agent to review with, from now on: the one that the person was shown. Without one nobody
+    /// reviews it: another editor may have changed which one is remembered.
     #[serde(default)]
     pub agent: Option<String>,
     /// What a review needs to judge them, each with its name: the schema, the catalog.
@@ -344,7 +344,7 @@ pub enum State {
     Opened {
         pull: Pull,
         contents: Contents,
-        /// GitHub named another account than the one that was said yes to.
+        /// GitHub did not name the account that was said yes to: it named another one, or none.
         stranger: bool,
         /// Why the note on this computer is not as it should be.
         unnoted: Option<String>,

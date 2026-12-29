@@ -22,13 +22,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-/// Makes a folder that only this user can read, when it is not there.
+/// Makes a folder that only this user can read, when it is not there. One that is only a link to a
+/// folder is not used.
 pub fn folder(dir: &Path) -> io::Result<()> {
     if let Some(up) = dir.parent() {
         fs::create_dir_all(up)?;
     }
     match crate::runner::make_private(dir) {
         Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(e),
+        _ if is_in_the_way(dir) => Err(io::Error::other("what is in its place is no folder")),
         _ => Ok(()),
     }
 }
@@ -298,7 +300,7 @@ pub struct Note {
 pub struct Opened {
     pub pull: u64,
     pub contents: Contents,
-    /// GitHub named another account than the one that was said yes to.
+    /// GitHub did not name the account that was said yes to: it named another one, or none.
     pub stranger: bool,
 }
 
@@ -334,7 +336,7 @@ pub struct Left {
     pub pull: Option<u64>,
     /// What the pull request was opened with, when GitHub opened one.
     pub contents: Option<Contents>,
-    /// GitHub named another account than the one that was said yes to.
+    /// GitHub did not name the account that was said yes to.
     pub stranger: bool,
     pub broken: Option<Broken>,
     /// Where that is which the person has to look at, when it is no note or cannot be read, or when
@@ -381,6 +383,9 @@ const DAMAGED: &str = "The note of a publish is damaged, and nothing is publishe
 const NO_NOTE: &str = "Something in the app's folder has the name of a note, or of a folder of \
                        notes, and can't be read as one. Nothing is published before it is set \
                        aside.";
+
+/// In place of the name of an account that is not known.
+const NOBODY_KNOWS: &str = "an account whose name can't be read on this computer";
 
 const NO_FOLDER: &str = "the app's folder on this computer can't be found or made, and nothing is \
                          published without it";
@@ -442,13 +447,10 @@ pub fn is_no_note(file: &Path) -> bool {
     fs::symlink_metadata(file).is_ok_and(|m| !m.is_file() || m.len() > LIMIT)
 }
 
-/// Whether something is where a folder belongs that is none, and does not lead to one: no later look
-/// finds one there. Of what cannot be looked at now, nobody knows.
+/// Whether something is where a folder belongs that is none, which a link is not either, wherever it
+/// leads: two of the folders could be one then. Of what cannot be looked at now, nobody knows.
 fn is_in_the_way(dir: &Path) -> bool {
-    match fs::metadata(dir) {
-        Ok(is) => !is.is_dir(),
-        Err(e) => e.kind() == io::ErrorKind::NotFound && dir.is_symlink(),
-    }
+    fs::symlink_metadata(dir).is_ok_and(|is| !is.is_dir())
 }
 
 /// The name of an entry without the end, as it is shown: what is no text in it is written out.
@@ -484,8 +486,8 @@ impl Notes {
     }
 
     pub fn tidy(&self) {
-        for dir in PLACES.map(|p| self.dir(p)) {
-            dir.iter().for_each(|dir| tidy(dir));
+        for place in PLACES.iter().filter(|p| self.in_the_way(**p).is_none()) {
+            self.dir(*place).iter().for_each(|dir| tidy(dir));
         }
     }
 
@@ -508,18 +510,19 @@ impl Notes {
 
     /// Removes the note of a publish that ended well.
     pub fn drop(&self, commit: &str) -> io::Result<()> {
+        self.is_own(Place::Unfinished)?;
         let file = self.file(Place::Unfinished, commit);
         file.map_or(Ok(()), |file| remove(&file))
     }
 
     /// Refuses a publish while any of its versions is in a note, or while nobody can say what is.
     pub fn free(&self, versions: &[Version]) -> Result<(), HostError> {
+        let blocked = PLACES.iter().any(|p| self.in_the_way(*p).is_some());
         let dir = self.dir(Place::Unfinished);
-        let Some(dir) = dir.filter(|d| folder(d).is_ok()) else {
+        let Some(dir) = dir.filter(|d| blocked || folder(d).is_ok()) else {
             return Err(HostError::new(ErrorKind::Io, NO_FOLDER));
         };
         let all = self.of(Place::Unfinished);
-        let blocked = PLACES.iter().any(|p| self.in_the_way(*p).is_some());
         // Whatever they are of may be one of these versions.
         let broken = all.iter().find_map(|l| l.broken);
         if let Some(broken) = blocked.then_some(Broken::NoNote).or(broken) {
@@ -617,6 +620,14 @@ impl Notes {
         self.dir(place).filter(|dir| is_in_the_way(dir))
     }
 
+    /// Refuses to look for a file in what is in the way: it may lead to the notes of another place.
+    fn is_own(&self, place: Place) -> io::Result<()> {
+        match self.in_the_way(place) {
+            Some(_) => Err(io::Error::other(NO_NOTE)),
+            None => Ok(()),
+        }
+    }
+
     fn of(&self, place: Place) -> Vec<Left> {
         let blocked = self.in_the_way(place).is_some();
         let names = self.entries(place);
@@ -679,8 +690,12 @@ impl Notes {
         let dir = self.dir(place).ok_or_else(changed)?;
         let _one;
         let file = if id.is_empty() {
-            // The locks of the notes are in the folder that is not there.
-            _one = lock(self.0.as_ref().ok_or_else(changed)?).map_err(failed)?;
+            // The locks of the notes are in the folder that is not there. The app's folder itself may
+            // be a link.
+            let root = self.0.as_ref().ok_or_else(changed)?;
+            _one = fs::canonicalize(root)
+                .and_then(|root| lock(&root))
+                .map_err(failed)?;
             self.in_the_way(place).ok_or_else(changed)?
         } else {
             _one = self.sending().map_err(super::progress::failed)?;
@@ -711,6 +726,7 @@ impl Notes {
             _ => Some(self.older()?),
         };
         let failed = |e: io::Error| crate::io(format!("it could not be forgotten: {e}"));
+        self.is_own(place).map_err(failed)?;
         // What is too large for a note of this version is set aside, and one of an earlier version is
         // only compared.
         let now = match place {
@@ -743,7 +759,7 @@ impl Notes {
 
     fn word(&self, name: &str) -> Option<String> {
         let text = text(&self.dir(Place::Publishes)?.join(name)).ok()??;
-        String::from_utf8(text).ok()
+        String::from_utf8(text).ok().filter(|t| !t.is_empty())
     }
 
     fn keep_word(&self, name: &str, word: &str) {
@@ -753,9 +769,14 @@ impl Notes {
         }
     }
 
-    /// The account that the last publish was sent with.
+    /// The account that the last publish was sent with; none before the first one. When what says it
+    /// cannot be read, it may have been another one.
     pub fn account(&self) -> Option<String> {
-        self.word("account")
+        let file = self.dir(Place::Publishes)?.join("account");
+        match is_there(&file) {
+            Ok(false) => None,
+            _ => Some(self.word("account").unwrap_or_else(|| NOBODY_KNOWS.into())),
+        }
     }
 
     pub fn signed(&self, account: &str) {

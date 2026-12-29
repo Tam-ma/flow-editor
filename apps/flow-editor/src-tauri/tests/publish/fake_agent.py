@@ -36,6 +36,8 @@ elif args == ["auth", "status", "--json"]:
 elif args == ["login", "status"]:
     print("Logged in" if signed_in() else "Not logged in", file=sys.stderr)
     sys.exit(0 if signed_in() else 1)
+elif args == ["features", "list"] and (home / "no-features").exists():
+    print("made_up   stable   true")
 elif args == ["features", "list"]:
     print("shell_tool   stable   true\nhooks   stable   true\nmade_up   stable   true\nold_one   removed   false")
 elif args == ["debug", "models"]:
