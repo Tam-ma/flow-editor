@@ -1907,3 +1907,47 @@ fn a_large_note_of_an_earlier_version_holds_up_no_publish() {
         assert_eq!(list.join().unwrap().len(), 1);
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn two_large_notes_of_one_name_are_not_read_to_answer_a_publish() {
+    use std::time::Duration;
+    for place in ["publishes", "merges", "unfinished"] {
+        let w = World::new(&format!("large-held-{place}"));
+        let (job, plan) = w.asked();
+        let dir = w.dir.join("data").join(place);
+        fs::create_dir_all(&dir).unwrap();
+        let name = match place {
+            "merges" => "7".into(),
+            _ => "d".repeat(40),
+        };
+        let names = [format!("{name}.json"), format!(".{name}.json.999-0.held")];
+        let large = names.each_ref().map(|name| {
+            let file = fs::File::create(dir.join(name)).unwrap();
+            file.set_len(1 << 40).unwrap();
+            file
+        });
+        std::thread::scope(|all| {
+            let (done, ended) = std::sync::mpsc::channel::<()>();
+            let late = all.spawn(move || {
+                let late = ended.recv_timeout(Duration::from_secs(50)).is_err();
+                large.iter().for_each(|file| file.set_len(0).unwrap());
+                late
+            });
+            let state = w.yes(job, &plan);
+            // Nor does a list keep others from publishing while it looks at those of this version.
+            if place == "unfinished" {
+                assert_eq!(w.publisher.unfinished().len(), 2);
+            }
+            done.send(()).ok();
+            assert!(!late.join().unwrap(), "{place}: they were read");
+            let State::Failed { message, fate, .. } = state else {
+                panic!("{place}: {state:?}");
+            };
+            assert_eq!(fate, Fate::NotOpened);
+            assert!(message.contains("Nothing is published before"), "{message}");
+        });
+        // Neither is gone.
+        assert!(names.iter().all(|name| dir.join(name).exists()));
+    }
+}

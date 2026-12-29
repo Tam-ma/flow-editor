@@ -597,10 +597,11 @@ fn take(file: &Path, is_meant: impl FnOnce(&Path) -> io::Result<bool>) -> io::Re
 }
 
 /// Gives a held file its name back, never in place of another one, unless that is the very same.
+/// Those too large for a note of this version are not compared, for that could take long.
 fn put_back(held: &Path, file: &Path) -> io::Result<()> {
     match flows::rename_new(held, file) {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            let (one, other) = (mark(held), mark(file));
+            let (one, other) = (text(held), text(file));
             if !matches!((one, other), (Ok(Some(one)), Ok(Some(other))) if one == other) {
                 return Err(e);
             }
@@ -699,7 +700,6 @@ impl Notes {
         let Some(dir) = dir.filter(|d| blocked || folder(d).is_ok()) else {
             return Err(HostError::new(ErrorKind::Io, NO_FOLDER));
         };
-        self.recover();
         let mut all = self.of(Place::Unfinished, Self::get);
         for place in [Place::Publishes, Place::Merges] {
             let odd = |l: &Left| l.broken == Some(Broken::NoNote);
