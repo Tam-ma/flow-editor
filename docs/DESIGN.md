@@ -912,8 +912,9 @@ the very first publish too. While it is, a note of which nobody knows how it end
 are in use right now, so this publish may still be going on.", with the link, and no word of its
 branch or of forgetting it. That look shares the lock with others that look, only until the notes of
 this version are read, and one that wants to write waits a second for it. Notes of earlier versions
-can be of any size: they are read after that, and a publish does not read them at all, but only
-looks whether what is there can be a note. A pipe, a link or anything else in place of the lock is
+can be of any size: a publish does not read them at all, but only looks whether what is there can be
+a note. The first list of the window does the same, so it has all that holds a publish, and comes
+soon; what earlier versions noted follows on its own once it is read. A pipe, a link or anything else in place of the lock is
 not opened, for that could wait for good. Then no publish starts and no note is forgotten, and the
 window says that the file can't be used, which is something else than notes that are in use: such a
 note says "Nobody can say whether another editor window is publishing this right now.", with the
@@ -922,10 +923,11 @@ reads the notes again when the person comes back to it, when the dialog opens, a
 was refused, since another editor may have changed them. When they were to be read again while that
 is done, it is done once more after it. A reading that is not answered in ten seconds may be lost,
 so the window asks again; an answer that comes later still counts, unless a later question was
-answered before it. It goes on asking until an answer was taken, whatever it knew before. The host
-reads them once at a time, and then only for the last who asked. A note that was just forgotten or
-set aside leaves the list at that moment, by its name and its contents, whether the list can be read
-again or not, and an answer to a reading that began before does not bring it back.
+answered before it. It goes on asking until an answer was taken, whatever it knew before. The notes
+of earlier versions are read beside that, on their own: the host reads those once at a time, and
+then only for the last who asked. A note that was just forgotten or set aside leaves the list at
+that moment, by its name and its contents, whether the list can be read again or not, and an answer
+to a reading that began before does not bring it back.
 
 A page that is loaded again while its publish is on the way to GitHub knows nothing of it, and the
 publish goes on. So the host gives the notes together with whether a publish of this editor goes on,

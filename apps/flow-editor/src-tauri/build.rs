@@ -41,6 +41,7 @@ const COMMANDS: &[&str] = &[
     "publish_start",
     "publish_open_points",
     "publish_unfinished",
+    "publish_earlier",
     "publish_forget",
     "publish_set_aside",
     "publish_read",

@@ -8,6 +8,7 @@ import type {
   PublishFate,
   PublishHost,
   PublishNote,
+  PublishNotes,
   PublishRequest,
   PublishState,
   PublishStep,
@@ -107,7 +108,9 @@ export const isIn = (note: PublishNote, v: Omit<PublishedVersion, "file">) =>
 
 /** Whether nothing can be published because of what a note, or what is in place of one, may be. */
 export const blocks = (note: PublishNote) =>
-  note.broken === "no-note" || (note.place === "unfinished" && note.broken !== null);
+  note.broken === "no-note" ||
+  note.id === "" ||
+  (note.place === "unfinished" && note.broken !== null);
 
 /** A look that takes longer than this says nothing, and the next one is made. */
 export const LOOK_MS = 10_000;
@@ -120,6 +123,68 @@ interface Told {
   ask?: number;
   /** With a cancel, what the question was answered with before: that stands when it is refused. */
   before?: Told | null;
+}
+
+/** Something that is read from the host again and again, until an answer was taken. */
+class Reading<T> {
+  /** The one under way, and whether it was asked for since that began. */
+  private reading: Promise<void> | null = null;
+  private again = false;
+  private next: ReturnType<typeof setTimeout> | undefined;
+  /** How many times the host was asked, and the last time that its answer was taken. */
+  private looks = 0;
+  private taken = 0;
+  /** How many changes there were that an answer from before may not have. */
+  private changes = 0;
+
+  /**
+   * `take` gets an answer, and whether it was asked for again since. `goesOn` says whether to look
+   * once more, with or without an answer.
+   */
+  constructor(
+    private readonly ask: () => Promise<T>,
+    private readonly take: (answer: T, again: boolean) => void,
+    private readonly goesOn: (known: boolean) => boolean,
+    private readonly pauseMs: () => number,
+  ) {}
+
+  /** What was asked for before is not taken any more. */
+  change() {
+    this.changes++;
+  }
+
+  /** Reads it again. Whoever waits for that does not wait for good. */
+  async refresh() {
+    clearTimeout(this.next);
+    this.again = true;
+    this.reading ??= this.read().finally(() => {
+      this.reading = null;
+      if (this.again) void this.refresh();
+    });
+    await inTime(this.reading).catch(() => {});
+  }
+
+  private async read() {
+    let known = false;
+    while (this.again) {
+      this.again = false;
+      const { taken } = this;
+      // One that is not answered in time may be lost. It still counts when it comes before the next.
+      await inTime(this.look()).catch(() => {});
+      known = this.taken > taken;
+    }
+    if (this.goesOn(known)) this.next = setTimeout(() => void this.refresh(), this.pauseMs());
+  }
+
+  /** One look. Its answer goes when a later one was there before it. */
+  private async look() {
+    const my = ++this.looks;
+    const { changes } = this;
+    const answer = await this.ask();
+    if (my < this.taken || changes !== this.changes) return;
+    this.taken = my;
+    this.take(answer, this.again);
+  }
 }
 
 export class PublishSession {
@@ -139,22 +204,19 @@ export class PublishSession {
   private lost: { why: string } | null = null;
   /** How many times it was followed: only the last one goes on. */
   private follows = 0;
-  /** The notes of earlier publishes. */
+  /** The notes of publishes: those of this version, with all that holds a publish, and the rest. */
+  private current: PublishNote[] = [];
+  private earlier: PublishNote[] = [];
+  /** Both of them. */
   private left: PublishNote[] = [];
   /**
    * Whether the host is at a publish that this window does not follow, as after it was loaded
    * again. Null when that is not known.
    */
   private busy: boolean | null = null;
-  /** How many were forgotten: a reading that began before may still have one of them. */
-  private gone = 0;
-  /** The reading of them under way, and whether it was asked for since that began. */
-  private reading: Promise<void> | null = null;
-  private again = false;
-  /** How many times the host was asked for them, and the last time that its answer was taken. */
-  private looks = 0;
-  private taken = 0;
-  private next: ReturnType<typeof setTimeout> | undefined;
+  private readonly currentReading: Reading<PublishNotes>;
+  /** On its own, since it can take long. */
+  private readonly earlierReading: Reading<PublishNote[]>;
   /** What must still be fixed, whatever it was published with; null when that can't be read. */
   private points: OpenPoint[] | null = [];
   private pointLooks = 0;
@@ -164,7 +226,34 @@ export class PublishSession {
   /** Publishes asked for and not yet made into a request: the draft saves and checks first. */
   private preparations = 0;
 
-  constructor(readonly host: PublishHost) {}
+  constructor(readonly host: PublishHost) {
+    const pauseMs = () => host.pauseMs ?? PAUSE_MS;
+    this.currentReading = new Reading(
+      () => host.unfinished(),
+      ({ busy, notes }, again) => {
+        this.current = notes;
+        // What went on when it began may be over when something was told since.
+        this.busy = again || this.isUnderWay() ? null : busy;
+        this.list();
+      },
+      (known) => !(known && this.busy === false) && !this.isUnderWay(),
+      pauseMs,
+    );
+    this.earlierReading = new Reading(
+      () => host.earlier(),
+      (notes) => {
+        this.earlier = notes;
+        this.list();
+      },
+      (known) => !known,
+      pauseMs,
+    );
+  }
+
+  private list() {
+    this.left = [...this.current, ...this.earlier];
+    this.tellAll();
+  }
 
   /**
    * A publish is asked for: held as being prepared until what is given back is called, once.
@@ -214,45 +303,13 @@ export class PublishSession {
   }
 
   /**
-   * Reads the notes again: another editor may have changed them. That is done until an answer was
-   * taken, and while the host is at a publish that this window does not follow, or nobody knows
-   * whether it is, until that is over.
-   * Whoever waits for them does not wait for good.
+   * Reads the notes again: another editor may have changed them. Those of this version are read
+   * until it is over when the host is at a publish that this window does not follow, or nobody knows
+   * whether it is. Nobody waits for the others.
    */
   async refresh() {
-    clearTimeout(this.next);
-    this.again = true;
-    this.reading ??= this.readLeft().finally(() => {
-      this.reading = null;
-      if (this.again) void this.refresh();
-    });
-    await inTime(this.reading).catch(() => {});
-  }
-
-  private async readLeft() {
-    let known = false;
-    while (this.again) {
-      this.again = false;
-      const { taken } = this;
-      // One that is not answered in time may be lost. It still counts when it comes before the next.
-      await inTime(this.look()).catch(() => {});
-      known = this.taken > taken;
-    }
-    if ((known && this.busy === false) || this.isUnderWay()) return;
-    this.next = setTimeout(() => void this.refresh(), this.host.pauseMs ?? PAUSE_MS);
-  }
-
-  /** One look at the notes. Its answer goes when a later one was there before it. */
-  private async look() {
-    const my = ++this.looks;
-    const { gone } = this;
-    const { busy, notes } = await this.host.unfinished();
-    if (my < this.taken || gone !== this.gone) return;
-    this.taken = my;
-    this.left = notes;
-    // What went on when it began may be over when something was told since.
-    this.busy = this.again || this.isUnderWay() ? null : busy;
-    this.tellAll();
+    void this.earlierReading.refresh();
+    await this.currentReading.refresh();
   }
 
   /** Reads again what must still be fixed. */
@@ -279,10 +336,13 @@ export class PublishSession {
     }
     // It is gone, whether the list can be read again or not. A list that was asked for before may
     // still have it.
-    this.gone++;
-    this.left = this.left.filter((n) => n.place !== place || n.id !== id || n.mark !== mark);
+    this.currentReading.change();
+    this.earlierReading.change();
+    const stays = (n: PublishNote) => n.place !== place || n.id !== id || n.mark !== mark;
+    this.current = this.current.filter(stays);
+    this.earlier = this.earlier.filter(stays);
     done();
-    this.tellAll();
+    this.list();
     void this.refresh();
     return null;
   }

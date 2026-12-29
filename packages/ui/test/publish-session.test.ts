@@ -33,6 +33,7 @@ afterEach(() => {
   for (const host of hosts.splice(0)) {
     host.read = () => new Promise(() => {});
     host.unfinished = () => new Promise(() => {});
+    host.earlier = () => new Promise(() => {});
   }
 });
 
@@ -487,6 +488,8 @@ describe("a publish", () => {
           new Promise((f) => {
             answer = f;
           });
+      // What was asked for before this, and is answered, is told first.
+      await new Promise((f) => setTimeout(f, 1));
       /** What is listed at the moment when it is said to be gone. */
       const seen: PublishNote[][] = [];
       s.subscribe(() => seen.push(s.getLeft()));
@@ -1018,6 +1021,23 @@ describe("a publish", () => {
       expect(looks, lost).toHaveBeenCalledOnce();
       vi.useRealTimers();
     }
+  });
+
+  it("has its notes and its state listed while earlier ones are never read", async () => {
+    const { host, s } = session();
+    host.left = [NOTE, { ...NOTE, place: "publishes", id: "p", name: "p" }];
+    const earlier = host.earlier.bind(host);
+    host.earlier = () => new Promise(() => {});
+    vi.useFakeTimers();
+    void s.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([s.goesOn(), s.getLeft()]).toEqual([false, [NOTE]]);
+    // Those are asked for again on their own.
+    host.earlier = earlier;
+    const looks = vi.spyOn(host, "unfinished");
+    await vi.advanceTimersByTimeAsync(LOOK_MS + 10);
+    expect(s.getLeft()).toEqual(host.left);
+    expect(looks).not.toHaveBeenCalled();
   });
 
   it("takes an answer that is slow each time", async () => {

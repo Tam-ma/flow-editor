@@ -256,7 +256,12 @@ export class MemoryPublisher implements PublishHost {
   }
 
   async unfinished(): Promise<PublishNotes> {
-    return { busy: this.job !== null && !this.isOver(), notes: this.left };
+    const notes = this.left.filter((n) => n.place === "unfinished" || blocks(n));
+    return { busy: this.job !== null && !this.isOver(), notes };
+  }
+
+  async earlier(): Promise<PublishNote[]> {
+    return this.left.filter((n) => n.place !== "unfinished" && !blocks(n));
   }
 
   async forget(place: PublishNote["place"], name: string, mark: string): Promise<void> {

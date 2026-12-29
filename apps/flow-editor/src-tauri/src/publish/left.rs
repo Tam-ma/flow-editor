@@ -641,6 +641,13 @@ pub struct Notes(pub Option<PathBuf>);
 
 const PLACES: [Place; 3] = [Place::Unfinished, Place::Publishes, Place::Merges];
 
+const EARLIER: [Place; 2] = [Place::Publishes, Place::Merges];
+
+/// Whether it holds every publish wherever it is: it can never be a note, or is a whole folder.
+fn holds_all(left: &Left) -> bool {
+    left.broken == Some(Broken::NoNote) || left.id.is_empty()
+}
+
 impl Notes {
     fn dir(&self, place: Place) -> Option<PathBuf> {
         let name = match place {
@@ -722,11 +729,7 @@ impl Notes {
         let Some(dir) = dir.filter(|d| blocked || folder(d).is_ok()) else {
             return Err(HostError::new(ErrorKind::Io, NO_FOLDER));
         };
-        let mut all = self.of(Place::Unfinished, Self::get);
-        for place in [Place::Publishes, Place::Merges] {
-            let holds = |l: &Left| l.broken == Some(Broken::NoNote) || l.id.is_empty();
-            all.extend(self.of(place, Self::look).into_iter().filter(holds));
-        }
+        let all = self.now();
         // Whatever they are of may be one of these versions.
         let broken = all.iter().find_map(|l| l.broken);
         if let Some(broken) = blocked.then_some(Broken::NoNote).or(broken) {
@@ -926,13 +929,22 @@ impl Notes {
         all
     }
 
-    /// Every note there is, those of earlier versions last.
+    /// The notes of this version, and whatever else holds every publish. Of what is in the older
+    /// places only the names are looked at, for it can be of any size.
+    fn now(&self) -> Vec<Left> {
+        let mut all = self.of(Place::Unfinished, Self::get);
+        for place in EARLIER {
+            all.extend(self.of(place, Self::look).into_iter().filter(holds_all));
+        }
+        all
+    }
+
+    /// The same as it is shown, soon: nothing in it waits for a note of an earlier version.
     pub fn all(&self) -> Vec<Left> {
         self.recover();
-        let (busy, none) = self.busy();
-        let mut all = self.of(Place::Unfinished, Self::get);
-        // Those of earlier versions can take long to read, and nobody has to wait for that.
-        drop(none);
+        // None starts to publish while they are read.
+        let (busy, _none) = self.busy();
+        let mut all = self.now();
         for left in &mut all {
             let open = left.pull.is_none() && left.never.is_none() && left.broken.is_none();
             left.busy = busy.filter(|_| open);
@@ -941,9 +953,14 @@ impl Notes {
                 left.path = dir.map(|d| d.join(SENDING).display().to_string());
             }
         }
-        let before = [Place::Publishes, Place::Merges];
-        all.extend(before.into_iter().flat_map(|p| self.of(p, Self::get)));
         all
+    }
+
+    /// The other notes of earlier versions, which hold nothing. To read them can take long.
+    pub fn earlier(&self) -> Vec<Left> {
+        self.recover();
+        let all = EARLIER.into_iter().flat_map(|p| self.of(p, Self::get));
+        all.filter(|l| !holds_all(l)).collect()
     }
 
     /// Whether an editor may be publishing, which it may when that cannot be found out. When none is,

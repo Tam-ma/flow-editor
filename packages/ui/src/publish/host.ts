@@ -308,8 +308,10 @@ export interface PublishHost {
   cancel(job: string): Promise<void>;
   /** What must still be fixed. */
   openPoints(): Promise<OpenPoint[]>;
-  /** The notes of publishes, and whether one goes on. */
+  /** The notes of publishes, with all that holds every publish, and whether one goes on. */
   unfinished(): Promise<PublishNotes>;
+  /** The other notes of earlier versions of the app: they hold nothing, and can take long to read. */
+  earlier(): Promise<PublishNote[]>;
   /**
    * Removes a note from this computer, when it is still the one with this `mark`. GitHub is
    * neither asked nor told.

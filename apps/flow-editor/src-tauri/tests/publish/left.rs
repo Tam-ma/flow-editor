@@ -1861,7 +1861,7 @@ fn a_page_that_is_loaded_again_is_told_of_a_publish_that_goes_on() {
     let (w, plan, state) = unanswered("loaded-again", |w, _, plan| {
         w.publisher.abandon();
         // It is on its way to GitHub, so it goes on without a page.
-        let shown = w.publisher.listed().unwrap();
+        let shown = w.publisher.listed();
         assert!(shown.busy);
         assert_eq!(shown.notes.len(), 1, "{shown:?}");
         assert_eq!(shown.notes[0].name, plan.commit);
@@ -1873,7 +1873,7 @@ fn a_page_that_is_loaded_again_is_told_of_a_publish_that_goes_on() {
     while w.publisher.is_busy() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    let left = w.publisher.listed().unwrap();
+    let left = w.publisher.listed();
     assert!(!left.busy);
     assert_eq!((left.notes.len(), &left.notes[0].name), (1, &plan.commit));
     assert!(starts(&w.publisher, w.setup(), w.request()).is_err());
@@ -1881,7 +1881,7 @@ fn a_page_that_is_loaded_again_is_told_of_a_publish_that_goes_on() {
 
 #[cfg(unix)]
 #[test]
-fn a_large_note_of_an_earlier_version_holds_up_no_publish() {
+fn a_large_note_of_an_earlier_version_holds_up_no_publish_and_no_list() {
     use std::time::Duration;
     let w = World::new("large-earlier");
     let other = w.beside();
@@ -1892,25 +1892,45 @@ fn a_large_note_of_an_earlier_version_holds_up_no_publish() {
     let large = fs::File::create(dir.join(format!("{}.json", "d".repeat(40)))).unwrap();
     large.set_len(1 << 40).unwrap();
     std::thread::scope(|all| {
-        let (done, ended) = std::sync::mpsc::channel::<()>();
-        let list = all.spawn(|| w.publisher.unfinished());
-        // The list ends after the publish, or at the latest then.
-        all.spawn(move || {
-            let _ = ended.recv_timeout(Duration::from_secs(50));
-            large.set_len(0).unwrap();
-        });
+        let earlier = all.spawn(|| w.publisher.earlier());
         std::thread::sleep(Duration::from_millis(300));
+        // Whatever fails below, the reading ends.
+        let ends = Ends(&large);
+        let (done, ended) = std::sync::mpsc::channel();
+        let (publisher, note) = (&w.publisher, w.left(&"a".repeat(40)));
+        all.spawn(move || {
+            fs::create_dir_all(note.parent().unwrap()).unwrap();
+            fs::write(&note, "{ damaged").unwrap();
+            let shown = publisher.listed().notes;
+            fs::remove_file(&note).unwrap();
+            done.send(shown).unwrap();
+        });
+        // What holds every publish is shown, with the large one as it is.
+        let shown = ended.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0].broken, Some(Broken::Damaged));
         let state = other.yes(job, &plan);
-        assert!(!list.is_finished(), "the publish waited for the list");
-        drop(done);
         assert!(matches!(state, State::Opened { .. }), "{state:?}");
-        assert_eq!(list.join().unwrap().len(), 1);
+        assert!(!earlier.is_finished());
+        drop(ends);
+        assert_eq!(earlier.join().unwrap().unwrap().len(), 1);
     });
+}
+
+/// Makes a large file an empty one at the end, so that nobody goes on reading it.
+#[cfg(unix)]
+struct Ends<'a>(&'a fs::File);
+
+#[cfg(unix)]
+impl Drop for Ends<'_> {
+    fn drop(&mut self) {
+        self.0.set_len(0).unwrap();
+    }
 }
 
 #[cfg(unix)]
 #[test]
-fn the_notes_are_read_for_one_page_at_a_time_and_then_for_the_last_that_asked() {
+fn earlier_notes_are_read_for_one_page_at_a_time_and_then_for_the_last_that_asked() {
     use std::time::Duration;
     let w = World::new("one-list");
     let dir = w.dir.join("data").join("publishes");
@@ -1918,17 +1938,20 @@ fn the_notes_are_read_for_one_page_at_a_time_and_then_for_the_last_that_asked() 
     let large = fs::File::create(dir.join(format!("{}.json", "d".repeat(40)))).unwrap();
     large.set_len(1 << 40).unwrap();
     std::thread::scope(|all| {
+        let ends = Ends(&large);
         // The first takes long, and the others come while it does.
-        let lists = [(); 3].map(|()| {
-            let list = all.spawn(|| w.publisher.listed().map(|l| l.notes.len()));
+        let [first, second, third] = [(); 3].map(|()| {
+            let list = all.spawn(|| w.publisher.earlier().map(|l| l.len()));
             std::thread::sleep(Duration::from_millis(500));
             list
         });
-        assert!(lists.iter().all(|l| !l.is_finished()));
-        large.set_len(0).unwrap();
-        let [first, second, third] = lists.map(|l| l.join().unwrap());
-        assert_eq!((first.unwrap(), third.unwrap()), (1, 1));
-        assert_eq!(second.unwrap_err().kind, ErrorKind::Busy);
+        // One that was overtaken doesn't wait for it.
+        assert!(second.is_finished());
+        assert_eq!(second.join().unwrap().unwrap_err().kind, ErrorKind::Busy);
+        assert!(!first.is_finished() && !third.is_finished());
+        drop(ends);
+        assert_eq!(first.join().unwrap().unwrap(), 1);
+        assert_eq!(third.join().unwrap().unwrap(), 1);
     });
 }
 
@@ -1961,7 +1984,7 @@ fn two_large_notes_of_one_name_are_not_read_to_answer_a_publish() {
             let state = w.yes(job, &plan);
             // Nor does a list keep others from publishing while it looks at those of this version.
             if place == "unfinished" {
-                assert_eq!(w.publisher.unfinished().len(), 2);
+                assert_eq!(w.publisher.listed().notes.len(), 2);
             }
             done.send(()).ok();
             assert!(!late.join().unwrap(), "{place}: they were read");

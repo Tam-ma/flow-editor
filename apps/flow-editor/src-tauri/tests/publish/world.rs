@@ -13,7 +13,7 @@ use tamma_flow_editor_lib::flows::HostError;
 use tamma_flow_editor_lib::publish::{
     review::Answers,
     tools::{Finder, Need, Tool},
-    Chosen, Plan, Publisher, Request, Setup, State, Target,
+    Chosen, Left, Plan, Publisher, Request, Setup, State, Target,
 };
 
 /// Starts a publish under a number of its own, as the window makes one, and gives that.
@@ -164,6 +164,19 @@ exit 1"#;
 
 pub const BRANCH: &str = "flow/lite-sample-pack-1.1.0";
 pub const FILE: &str = "lite/sample-pack/1.1.0.json";
+
+/// Every note that a window shows, those of earlier versions last.
+pub trait Unfinished {
+    fn unfinished(&self) -> Vec<Left>;
+}
+
+impl Unfinished for Publisher {
+    fn unfinished(&self) -> Vec<Left> {
+        let mut all = self.listed().notes;
+        all.extend(self.earlier().unwrap());
+        all
+    }
+}
 
 impl World {
     /// The flows repository with one published pack, its checkout with the next version of it,

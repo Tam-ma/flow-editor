@@ -408,6 +408,40 @@ struct Job {
     past: Arc<Mutex<Past>>,
 }
 
+/// Lets one at a time read what can take long, and then only the last who asked.
+#[derive(Default)]
+struct Turns {
+    /// How many times it was asked for, and whether it is being read.
+    now: Mutex<(u64, bool)>,
+    changed: Condvar,
+}
+
+struct Turn<'a>(&'a Turns);
+
+impl Turns {
+    fn take(&self) -> Result<Turn<'_>, HostError> {
+        let mut now = self.now.lock().unwrap();
+        now.0 += 1;
+        let my = now.0;
+        self.changed.notify_all();
+        let waits = |now: &mut (u64, bool)| now.0 == my && now.1;
+        now = self.changed.wait_while(now, waits).unwrap();
+        if now.0 != my {
+            let why = "this was asked for again since";
+            return Err(HostError::new(ErrorKind::Busy, why));
+        }
+        now.1 = true;
+        Ok(Turn(self))
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.now.lock().unwrap().1 = false;
+        self.0.changed.notify_all();
+    }
+}
+
 /// The publish under way, if any: one at a time.
 #[derive(Default)]
 pub struct Publisher {
@@ -419,9 +453,7 @@ pub struct Publisher {
     turn: AtomicU64,
     marks: Mutex<Option<PathBuf>>,
     notes: Mutex<Notes>,
-    /// Held while the notes are read for the page, and how many times it asked for them.
-    listing: Mutex<()>,
-    lists: AtomicU64,
+    earlier: Turns,
     past: Arc<Mutex<Past>>,
     /// The editor is about to restart into a new version: nothing is published. Read and
     /// written with `job` held, so a publish starts before the hold, and is seen by it, or is
@@ -589,24 +621,20 @@ impl Publisher {
         })
     }
 
-    /// The notes there are, also that of a publish that goes on now.
-    pub fn unfinished(&self) -> Vec<Left> {
-        self.places().1.all()
+    /// The notes there are, also that of a publish that goes on now, and all that holds every
+    /// publish. The page may know nothing of one that goes on: it was loaded again. That is looked at
+    /// first: when none does, the notes are read after its end.
+    pub fn listed(&self) -> Listed {
+        let busy = self.is_busy();
+        let notes = self.places().1.all();
+        Listed { busy, notes }
     }
 
-    /// The same for the page, which may know nothing of a publish that goes on: it was loaded again.
-    /// That is looked at first: when none does, the notes are read after its end. They can take long
-    /// to read, so that is done once at a time, and not for one who has asked again since.
-    pub fn listed(&self) -> Result<Listed, HostError> {
-        let my = self.lists.fetch_add(1, Ordering::SeqCst) + 1;
-        let _one = self.listing.lock().unwrap_or_else(|e| e.into_inner());
-        if my != self.lists.load(Ordering::SeqCst) {
-            let why = "the notes were asked for again since";
-            return Err(HostError::new(ErrorKind::Busy, why));
-        }
-        let busy = self.is_busy();
-        let notes = self.unfinished();
-        Ok(Listed { busy, notes })
+    /// The other notes of earlier versions of the app. They can take long to read, so nothing waits
+    /// for them, and one who has asked again since is not answered.
+    pub fn earlier(&self) -> Result<Vec<Left>, HostError> {
+        let _one = self.earlier.take()?;
+        Ok(self.places().1.earlier())
     }
 
     fn places(&self) -> (Option<PathBuf>, Notes) {
