@@ -837,19 +837,21 @@ only while that is an ordinary file and letter by letter what it wrote itself: a
 else changed meanwhile stays as it is, and the window says that what is known now could not be
 noted, or that the note could not be removed. A note that cannot be read at that moment is told as
 that, and not as changed or gone. There may be no note left to lead to GitHub, so a failure after
-the push names the branch too, and the window has the link to its pull requests beside it. One that
-is gone is written again. That goes for every end alike, also when GitHub's answer was lost, when
-the editor's end stopped it or when it broke down in the middle: once the note is there, one
-function (`Send::settle`) brings it to what is known, and there is no way out beside it. A publish
-that is stopped on its way to GitHub is told as "not known", never as cancelled. A note that was
-written, and of which the computer doesn't confirm that it is saved for good, is there and can be
-read: the window says just that, and not that it could not be noted. It tells its own note by the
-number of the publish alone: the file has the name of the commit, and two publishes can make the
-same one. What the note itself says counts more, and so does that the notes are in use. Else the app
-does not know, and does not try to find out: "This editor doesn't know how this publish ended. Look
-on GitHub whether its pull request was opened." The pull request may be open, when only the note
-could not be removed or the app ended in between. It names what was chosen and the commit that was
-reviewed, and nothing of what the branch has now, with two things to do:
+the push names the branch too, and the window has the link to its pull requests beside it. While its
+own note can't be read or is gone, that failure and its link stay, also when another publish has a
+note with one of its versions: that one is shown below it, and forgetting it takes nothing of the
+failure away. One that is gone is written again. That goes for every end alike, also when GitHub's
+answer was lost, when the editor's end stopped it or when it broke down in the middle: once the note
+is there, one function (`Send::settle`) brings it to what is known, and there is no way out beside
+it. A publish that is stopped on its way to GitHub is told as "not known", never as cancelled. A
+note that was written, and of which the computer doesn't confirm that it is saved for good, is there
+and can be read: the window says just that, and not that it could not be noted. It tells its own
+note by the number of the publish alone: the file has the name of the commit, and two publishes can
+make the same one. What the note itself says counts more, and so does that the notes are in use.
+Else the app does not know, and does not try to find out: "This editor doesn't know how this publish
+ended. Look on GitHub whether its pull request was opened." The pull request may be open, when only
+the note could not be removed or the app ended in between. It names what was chosen and the commit
+that was reviewed, and nothing of what the branch has now, with two things to do:
 
 - **A link** to all pull requests, open and ended, that a branch of this name has had in the flows
   repository, or to the pull request when its number is known. Without a pull request the branch may

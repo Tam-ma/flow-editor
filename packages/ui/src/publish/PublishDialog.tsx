@@ -68,6 +68,9 @@ const FATE: Record<PublishFate, string> = {
 
 const fateOf = (f: PublishFailure): PublishFate => f.fate ?? "not-opened";
 
+/** Whether something of it may be on GitHub: the way there is shown with it. */
+const isOpen = (f: PublishFailure) => ["unknown", "no-pull"].includes(fateOf(f));
+
 /** What is done at each step of the host: in short, and what exactly. */
 const STEPS: Record<PublishStep, [says: string, exactly: string]> = {
   tools: ["Getting ready.", "Look for the programs"],
@@ -96,9 +99,7 @@ export function publishLabel(
     case "confirm":
       return job.sent ? "Publishing…" : "Confirm…";
     case "failed":
-      return noted || ["unknown", "no-pull"].includes(fateOf(job.state))
-        ? "Look on GitHub…"
-        : "Not published…";
+      return noted || isOpen(job.state) ? "Look on GitHub…" : "Not published…";
   }
   if (noted) return "Look on GitHub…";
   if (job?.state.state === "opened") return "Pull request…";
@@ -193,9 +194,17 @@ export function PublishDialog(props: Props) {
     mine ?? (opened ? undefined : unfinished.find((n) => versions.some((v) => isIn(n, v))));
   const own = named ?? unfinished.find(isStopped);
   const failed = job?.state.state === "failed" ? job.state : null;
-  /** Its note comes first: this version is not published again before that is forgotten. */
+  /**
+   * Its note comes first: this version is not published again before that is forgotten. Another
+   * one's never takes the place of a failure that leads to GitHub: only its own note does that too.
+   */
   const holds =
-    !!own && (failed ? fateOf(failed) !== "busy" : !job && !!target && !target.open.published);
+    !!own &&
+    (failed
+      ? isOpen(failed)
+        ? !!mine
+        : fateOf(failed) !== "busy"
+      : !job && !!target && !target.open.published);
   if (holds && named && named.publish !== stopped?.publish) {
     setStopped(named);
     // What was done with another one is not said of this one.
@@ -683,7 +692,7 @@ function Failed(props: {
                   : FAILED[f.step]}
         <NotNoted of={f} />
         {/* There may be no note to lead there. */}
-        {fate === "unknown" || fate === "no-pull" ? (
+        {isOpen(f) ? (
           <>
             {" "}
             <SeeBranch branch={f.branch ?? null} open={props.open} />

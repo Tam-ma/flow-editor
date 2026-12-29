@@ -1845,6 +1845,43 @@ describe("the note of a publish", () => {
       expect(plain(screen.getByTestId("note"))).toContain(`Reviewed commit ${other.name}`);
     });
 
+    it("whose own note is gone keeps the way to its branch beside another one's note", async () => {
+      const theirs = { ...other, versions: [...own.versions] };
+      for (const fate of ["unknown", "no-pull"] as const) {
+        const host = await checked();
+        const mine = { ...own, publish: host.publisher.job };
+        host.publisher.left = [mine];
+        const branch = "flow/local-sample.one-1.0.1";
+        host.publisher.after = [{ ...FAILED, step: "open", message: "x", fate, branch }];
+        click("publish-yes");
+        await until("noted");
+        expect(order()).toEqual(["publish-failed", "note"]);
+        // Its note goes, and another window starts one with a version of it.
+        host.publisher.left = [theirs];
+        act(() => void window.dispatchEvent(new Event("focus")));
+        await until("failed");
+        expect(order()).toEqual(["publish-failed", "note"]);
+        const result = screen.getByTestId("publish-failed");
+        const lead = "See its pull requests on GitHub";
+        fireEvent.click(within(result).getByRole("button", { name: lead }));
+        expect(host.publisher.calls.at(-1)).toBe(`open branch ${branch}`);
+        fireEvent.click(within(screen.getByTestId("note")).getByRole("button", { name: lead }));
+        expect(host.publisher.calls.at(-1)).toBe(`open branch ${theirs.branch}`);
+        // What is said of the one is not said of the other.
+        expect(screen.getByTestId("note").textContent).not.toContain("Open the pull request: x");
+        // Nor does it go with the other one's note.
+        const asked = requests(host);
+        fireEvent.click(button("Forget this note"));
+        await waitFor(() => expect(screen.queryByTestId("note")).toBe(null));
+        await act(() => new Promise((r) => setTimeout(r, 100)));
+        expect(
+          within(screen.getByTestId("publish")).getByRole("button", { name: lead }),
+        ).toBeTruthy();
+        expect(requests(host)).toEqual(asked);
+        cleanup();
+      }
+    });
+
     it("its own note comes before the others, which stay", async () => {
       const host = await noted(other, old);
       host.publisher.leaves = true;
@@ -2504,7 +2541,7 @@ describe("what came of the pull request", () => {
       await checked(host);
       const files = ["local/sample.one/1.0.1.json"];
       const left = noteOf({ branch: BRANCH, commit: "a".repeat(40), files });
-      host.publisher.left = [{ ...left, never }];
+      host.publisher.left = [{ ...left, publish: host.publisher.job, never }];
       click("publish-yes");
       await until("noted");
       const [result, itsNote] = alerts();
@@ -2550,7 +2587,8 @@ describe("what came of the pull request", () => {
     await waitFor(() => expect(screen.getByText(/Open the pull request/)).toBeTruthy());
     const commit = "a".repeat(40);
     const files = ["local/sample.one/1.0.1.json"];
-    shown = await lost(host, [noteOf({ branch: BRANCH, commit, files })], "noted");
+    const left = { ...noteOf({ branch: BRANCH, commit, files }), publish: host.publisher.job };
+    shown = await lost(host, [left], "noted");
     expect(plain(shown)).toBe(
       `Publish Find the sample repositories 1.0.1It is not known whether its pull request was opened. ${LOST}This editor doesn't know how this publish ended. Look on GitHub whether its pull request was opened. If it has no pull request, its branch may still be there. Before you remove it on GitHub, look at what is in it and whose it is. See its pull requests on GitHubChosen for it: local/sample.one@1.0.1. Reviewed commit ${commit}.This version is not published from here again before its note is forgotten.Forgetting it removes only the note on this computer. GitHub is not changed.Forget this noteClose`,
     );
