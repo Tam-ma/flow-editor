@@ -295,7 +295,15 @@ describe("publishing a draft", () => {
     expect(said).toBe("No pull request was opened. The pull request could not be prepared.");
     const dialogEl = screen.getByTestId("publish");
     expect(dialogEl.textContent).toContain(`Prepare the pull request: ${message}`);
-    expect(dialogEl.querySelector('[data-is="wrong"]')?.textContent).toBe("Publishing");
+    const stages = [...screen.getByTestId("stages").children].map((li) => [
+      li.textContent,
+      li.getAttribute("data-is"),
+    ]);
+    expect(stages).toEqual([
+      ["Checking", "done"],
+      ["Reviewing", "later"],
+      ["Publishing", "wrong"],
+    ]);
   });
 
   it("names a merged pull request without telling to fetch before Details", async () => {

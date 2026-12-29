@@ -17,18 +17,21 @@ export const stageOf = (step: PublishStep): Stage =>
 
 /**
  * How far it is: what is done, and what goes on, waits for the person or went wrong. Whether it is
- * live is only for what is published (`live`): a publish ends with its pull request.
+ * live is only for what is published (`live`): a publish ends with its pull request. While that is
+ * prepared, nothing here says whether there is a review (`unsure`), so none is said to be done.
  */
 export function Stages(props: {
   at: Stage;
   is: "now" | "asks" | "wrong" | "done";
   live?: boolean;
+  unsure?: boolean;
 }) {
   const at = STAGES.indexOf(props.at);
   return (
     <ol className="publish-stages" aria-label="How far it is" data-testid="stages">
       {(props.live ? STAGES : STAGES.slice(0, -1)).map((name, i) => {
-        const is = i < at ? "done" : i === at ? props.is : "later";
+        const done = i < at && !(props.unsure && name === "Reviewing");
+        const is = done ? "done" : i === at ? props.is : "later";
         return (
           <li key={name} data-is={is} aria-current={i === at ? "step" : undefined}>
             {name}

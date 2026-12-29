@@ -606,7 +606,7 @@ function Working(props: {
   const late = props.step === "push" || props.step === "open";
   return (
     <>
-      <Stages at={stageOf(props.step)} is="now" />
+      <Stages at={stageOf(props.step)} is="now" unsure={props.step === "prepare"} />
       <p role="status" data-testid="working">
         {says}
       </p>
@@ -650,7 +650,7 @@ function Failed(props: {
   const problems = f.report?.problems.length ?? 0;
   return (
     <>
-      <Stages at={stageOf(f.step)} is="wrong" />
+      <Stages at={stageOf(f.step)} is="wrong" unsure={f.step === "prepare"} />
       <div className="error-note" role="alert" data-testid="publish-failed">
         <strong>{FATE[fate]}</strong>{" "}
         {problems

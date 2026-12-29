@@ -640,9 +640,10 @@ where a published version is in use.
    asked what is in it, and GitHub is asked what else is open.
    This is a step of its own, as are the last looks after the yes: when one fails, the window says
    that the pull request could not be prepared, not that the review or the sending failed, and
-   nothing of the review: there may be none. The plan has the review, the account, the repository, the author, the branch, the
-   commit, the files, the title, the whole text, the products' commits, and other open pull requests
-   with the same files. The text is shown with the reasons as the person writes them, and the field
+   nothing of the review: there may be none, so in this step "Reviewing" has no check mark. The plan
+   has the review, the account, the repository, the author, the branch, the commit, the files, the
+   title, the whole text, the products' commits, and other open pull requests with the same files.
+   The text is shown with the reasons as the person writes them, and the field
    for a reason says that it will stand in the pull request. A reason can differ from what is shown:
    before it is sent the host puts it on one line, takes out signs that do not show, the paths of
    the home and the temporary folder, and what may be a sign-in in a web address (what stands before
