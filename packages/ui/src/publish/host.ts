@@ -272,6 +272,15 @@ export interface DeployAnswer {
 export type PublishPage =
   [what: "pull" | "run", number: number] | [what: "branch", name: string | null];
 
+export interface PublishNotes {
+  /**
+   * A publish of this editor goes on, which may still change them. The window knows nothing of it
+   * when it was loaded again meanwhile.
+   */
+  busy: boolean;
+  notes: PublishNote[];
+}
+
 export interface PublishHost {
   /** How long to wait between two readings, when that is not the usual time. */
   readonly pauseMs?: number;
@@ -298,8 +307,8 @@ export interface PublishHost {
   cancel(job: string): Promise<void>;
   /** What must still be fixed. */
   openPoints(): Promise<OpenPoint[]>;
-  /** The notes of earlier publishes. */
-  unfinished(): Promise<PublishNote[]>;
+  /** The notes of publishes, and whether one goes on. */
+  unfinished(): Promise<PublishNotes>;
   /**
    * Removes a note from this computer, when it is still the one with this `mark`. GitHub is
    * neither asked nor told.

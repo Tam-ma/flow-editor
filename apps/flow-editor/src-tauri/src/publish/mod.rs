@@ -379,6 +379,13 @@ enum Reply {
     Review(String),
 }
 
+/// The notes, and whether a publish of this editor goes on, which may still change them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Listed {
+    pub busy: bool,
+    pub notes: Vec<Left>,
+}
+
 struct Progress {
     state: State,
     reply: Option<Reply>,
@@ -576,12 +583,17 @@ impl Publisher {
         })
     }
 
-    /// The notes of earlier publishes. Not while one goes on: it may be about that one.
+    /// The notes there are, also that of a publish that goes on now.
     pub fn unfinished(&self) -> Vec<Left> {
-        if self.is_busy() {
-            return vec![];
-        }
         self.places().1.all()
+    }
+
+    /// The same for the page, which may know nothing of a publish that goes on: it was loaded again.
+    /// That is looked at first: when none does, the notes are read after its end.
+    pub fn listed(&self) -> Listed {
+        let busy = self.is_busy();
+        let notes = self.unfinished();
+        Listed { busy, notes }
     }
 
     fn places(&self) -> (Option<PathBuf>, Notes) {

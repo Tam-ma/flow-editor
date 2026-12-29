@@ -32,6 +32,7 @@ import {
   type PublishHost,
   type PublishInfo,
   type PublishNote,
+  type PublishNotes,
   type PublishPage,
   type PublishRequest,
   type PublishState,
@@ -115,7 +116,7 @@ const publisher: PublishHost = {
     call<void>("publish_review", { job, ask, agent }),
   cancel: (job: string) => call<void>("publish_cancel", { job }),
   openPoints: () => call<OpenPoint[]>("publish_open_points"),
-  unfinished: () => call<PublishNote[]>("publish_unfinished"),
+  unfinished: () => call<PublishNotes>("publish_unfinished"),
   forget: (place: PublishNote["place"], name: string, mark: string) =>
     call<void>("publish_forget", { place, name, mark }),
   setAside: (place: PublishNote["place"], id: string) =>

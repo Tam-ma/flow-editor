@@ -141,6 +141,11 @@ export class PublishSession {
   private follows = 0;
   /** The notes of earlier publishes. */
   private left: PublishNote[] = [];
+  /**
+   * Whether the host is at a publish that this window does not follow, as after it was loaded
+   * again. Null when that is not known.
+   */
+  private busy: boolean | null = null;
   /** How many times they were asked for: only the answer to the last one counts. */
   private looks = 0;
   /** What must still be fixed, whatever it was published with; null when that can't be read. */
@@ -185,6 +190,8 @@ export class PublishSession {
   };
   readonly getState = (): PublishJob | null => this.job;
   readonly getLeft = (): PublishNote[] => this.left;
+  /** Whether a publish goes on in the host that this window does not know. */
+  readonly goesOn = (): boolean => this.busy === true && this.job === null;
 
   readonly getPoints = (): OpenPoint[] | null => this.points;
 
@@ -194,18 +201,29 @@ export class PublishSession {
     for (const f of this.listeners) f();
   }
 
-  /** Reads the notes again: another editor may have changed them. */
+  /** Whether a publish of this window is under way: it tells of its end by itself. */
+  private isUnderWay() {
+    return this.job !== null && !isOver(this.job.state);
+  }
+
+  /**
+   * Reads the notes again: another editor may have changed them. While the host is at a publish that
+   * this window does not follow, or nobody knows whether it is, they are read until it is over.
+   */
   async refresh() {
     const my = ++this.looks;
     try {
-      const left = await inTime(this.host.unfinished());
+      const { busy, notes } = await inTime(this.host.unfinished());
       if (my !== this.looks) return;
-      this.left = left;
+      this.left = notes;
+      this.busy = this.isUnderWay() ? null : busy;
+      this.tellAll();
     } catch {
       // The next look may tell.
-      return;
+      if (my !== this.looks) return;
     }
-    this.tellAll();
+    if (this.busy === false || this.isUnderWay()) return;
+    void this.pause().then(() => (my === this.looks ? this.refresh() : undefined));
   }
 
   /** Reads again what must still be fixed. */
@@ -265,6 +283,8 @@ export class PublishSession {
       sent: false,
       still: false,
     };
+    // What was read before says nothing of the end of this one.
+    this.busy = null;
     this.told = null;
     this.starting = null;
     this.lost = null;
@@ -517,6 +537,9 @@ export function useOpenPoints(session: PublishSession): OpenPoint[] | null {
   }, [session, now?.state, ask]);
   return useSyncExternalStore(session.subscribe, session.getPoints, session.getPoints);
 }
+
+export const useGoesOn = (session: PublishSession) =>
+  useSyncExternalStore(session.subscribe, session.goesOn, session.goesOn);
 
 export const useFound = (session: PublishSession) =>
   useSyncExternalStore(session.subscribe, session.getFound, session.getFound);

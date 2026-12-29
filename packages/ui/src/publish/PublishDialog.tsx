@@ -35,6 +35,7 @@ import {
   isIn,
   type PublishJob,
   type PublishSession,
+  useGoesOn,
   useLeft,
   useOpenPoints,
   usePublishJob,
@@ -82,7 +83,9 @@ export function publishLabel(
   job: PublishJob | null,
   published: boolean,
   left: readonly PublishNote[],
+  goesOn: boolean,
 ): string {
+  if (goesOn) return "Publishing…";
   // A note doesn't always know how it ended. One that another window may be at isn't over at all.
   const noted = left.some((n) => n.place === "unfinished" && !n.busy);
   switch (job?.state.state) {
@@ -134,6 +137,8 @@ export function PublishDialog(props: Props) {
   const target = props.target ?? (busy ? last.current : null);
   const job = usePublishJob(session);
   const left = useLeft(session);
+  /** One that was started before the window was loaded again: there is only its note to show. */
+  const goesOn = useGoesOn(session);
   const points = useOpenPoints(session);
   const [agents, setAgents] = useState<readonly ReviewAgent[] | null>(null);
   useEffect(() => {
@@ -159,7 +164,7 @@ export function PublishDialog(props: Props) {
   /** The note that was just forgotten in this window, which is said. */
   const [forgotten, setForgotten] = useState<PublishNote | null>(null);
   // A publish that goes on is not left.
-  const over = !job || !["working", "confirm"].includes(job.state.state);
+  const over = job ? !["working", "confirm"].includes(job.state.state) : !goesOn;
   const about = job ? job.versions[0] : target?.open;
   const versions = job?.versions ?? (target ? [target.open] : []);
   const isNow = (n: PublishNote) => n.place === "unfinished" || blocks(n);
@@ -199,14 +204,16 @@ export function PublishDialog(props: Props) {
     ? "noted"
     : ended
       ? "forgotten"
-      : (job?.state.state ?? (!target ? "left" : target.open.published ? "published" : "draft"));
+      : (job?.state.state ??
+        (target?.open.published ? "published" : goesOn ? "going-on" : target ? "draft" : "left"));
   // Each part of it starts with the focus on the dialog, not on what is gone.
   // biome-ignore lint/correctness/useExhaustiveDependencies: another state is another part
   useEffect(() => {
     if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
   }, [state, job?.sent]);
   // A publish of another flow, done with, leaves nothing to show.
-  const nothing = !job && !target && !left.length && !points?.length && !forgotten && !ended;
+  const nothing =
+    !job && !goesOn && !target && !left.length && !points?.length && !forgotten && !ended;
   useEffect(() => {
     if (nothing) onClose();
   }, [nothing, onClose]);
@@ -256,6 +263,7 @@ export function PublishDialog(props: Props) {
     </>
   );
   const done = state === "published" || state === "opened" || !about;
+  const title = state === "going-on" ? "Publish" : done ? shown : `Publish ${shown}`;
   return (
     <div className="dialog-backdrop">
       <div
@@ -274,7 +282,14 @@ export function PublishDialog(props: Props) {
           close();
         }}
       >
-        <h2 id="publish-title">{done ? shown : `Publish ${shown}`}</h2>
+        <h2 id="publish-title">{title}</h2>
+        {goesOn ? (
+          <div className="banner-note" role="status" data-testid="going-on">
+            <strong>A publish is still going on.</strong> It was started before this window was
+            loaded again, so its steps can't be shown here. The app looks again by itself. Once it
+            is over, look on GitHub for its pull request.
+          </div>
+        ) : null}
         {job?.refused ? (
           <div className="error-note" role="alert">
             That was not done.
@@ -306,7 +321,7 @@ export function PublishDialog(props: Props) {
           <Gone host={host} branch={stopped.branch} />
         )}
         {outcome ? null : rest}
-        {holds ? (
+        {holds || state === "going-on" ? (
           <div className="dialog-actions">
             <button type="button" className="primary" onClick={close}>
               Close

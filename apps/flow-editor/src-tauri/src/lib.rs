@@ -974,7 +974,8 @@ mod ipc_tests {
             let e = invoke(&w, cmd, body).unwrap_err();
             assert_eq!(e["kind"], kind, "{cmd}: {e}");
         }
-        assert_eq!(invoke(&w, "publish_unfinished", json!({})), Ok(json!([])));
+        let none = json!({ "busy": false, "notes": [] });
+        assert_eq!(invoke(&w, "publish_unfinished", json!({})), Ok(none));
         let body = json!({ "place": "unfinished", "name": "../x", "mark": "x" });
         let e = invoke(&w, "publish_forget", body).unwrap_err();
         assert_eq!(e["kind"], "invalid", "{e}");

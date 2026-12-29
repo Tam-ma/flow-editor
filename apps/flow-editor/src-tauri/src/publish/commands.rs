@@ -6,7 +6,7 @@ use super::progress::{ask, deploy, Deploy};
 use super::review::{Answers, Open};
 use super::shell::LONG;
 use super::tools::Finder;
-use super::{Left, Place, PublishAuth, Publisher, Request, Setup, State, Target, FLOWS, HOLDS};
+use super::{Listed, Place, PublishAuth, Publisher, Request, Setup, State, Target, FLOWS, HOLDS};
 use crate::flows::{ErrorKind, HostError};
 use crate::io;
 use serde::{Deserialize, Serialize};
@@ -101,10 +101,10 @@ pub fn publish_open_points(publisher: tauri::State<Publisher>) -> Vec<Open> {
     publisher.open_points()
 }
 
-/// The notes of earlier publishes.
+/// The notes of publishes, and whether one goes on.
 #[tauri::command]
-pub async fn publish_unfinished<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Left>, HostError> {
-    blocking(move || Ok(app.state::<Publisher>().unfinished())).await
+pub async fn publish_unfinished<R: Runtime>(app: AppHandle<R>) -> Result<Listed, HostError> {
+    blocking(move || Ok(app.state::<Publisher>().listed())).await
 }
 
 /// Forgets a note, on this computer only. Nothing in it can ask GitHub anything.

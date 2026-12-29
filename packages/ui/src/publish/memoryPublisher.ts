@@ -7,6 +7,7 @@ import type {
   PublishHost,
   PublishInfo,
   PublishNote,
+  PublishNotes,
   PublishPage,
   PublishPlan,
   PublishRequest,
@@ -254,8 +255,8 @@ export class MemoryPublisher implements PublishHost {
     return this.points;
   }
 
-  async unfinished(): Promise<PublishNote[]> {
-    return this.left;
+  async unfinished(): Promise<PublishNotes> {
+    return { busy: this.job !== null && !this.isOver(), notes: this.left };
   }
 
   async forget(place: PublishNote["place"], name: string, mark: string): Promise<void> {

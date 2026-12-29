@@ -78,6 +78,7 @@ import { notesOf, placeIn, sentences } from "./publish/review.ts";
 import {
   PublishSession,
   useFound,
+  useGoesOn,
   useLeft,
   useOpenPoints,
   usePublishJob,
@@ -492,6 +493,7 @@ export function App(props: {
   const [publisher] = useState(() => new PublishSession(host.publisher));
   const publishJob = usePublishJob(publisher);
   const left = useLeft(publisher);
+  const goesOn = useGoesOn(publisher);
   const openPoints = useOpenPoints(publisher);
   const found = useFound(publisher);
   const [publishing, setPublishing] = useState(false);
@@ -2784,10 +2786,10 @@ export function App(props: {
             openSeq.current++;
             setDupOpen(true);
           }}
-          {...(toPublish || publishJob || left.length || openPoints?.length
+          {...(toPublish || publishJob || goesOn || left.length || openPoints?.length
             ? { onPublish: () => setPublishing(true) }
             : {})}
-          publishLabel={publishLabel(publishJob, toPublish?.open.published ?? false, left)}
+          publishLabel={publishLabel(publishJob, toPublish?.open.published ?? false, left, goesOn)}
           canImport={!!checkout && !switching}
           panels={panels}
           onPanel={togglePanel}

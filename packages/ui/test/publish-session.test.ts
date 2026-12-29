@@ -12,6 +12,7 @@ import type { MemoryHost } from "../src/memoryHost.ts";
 import { type PublishSource, requestOf, useChoices } from "../src/publish/candidates.ts";
 import type {
   PublishNote,
+  PublishNotes,
   PublishRequest,
   PublishState,
   ReviewFinding,
@@ -29,7 +30,10 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   // A publish that a test left goes on looking, also in the time that a later test makes up.
-  for (const host of hosts.splice(0)) host.read = () => new Promise(() => {});
+  for (const host of hosts.splice(0)) {
+    host.read = () => new Promise(() => {});
+    host.unfinished = () => new Promise(() => {});
+  }
 });
 
 const version = {
@@ -468,7 +472,7 @@ describe("a publish", () => {
       host.left = [NOTE, other];
       await s.refresh();
       // One that was asked for before tells what was there then.
-      let answer = (_: PublishNote[]) => {};
+      let answer = (_: PublishNotes) => {};
       const list = host.unfinished.bind(host);
       if (how === "is older") {
         host.unfinished = () =>
@@ -487,7 +491,7 @@ describe("a publish", () => {
       expect(done).toHaveBeenCalledOnce();
       expect(s.getLeft(), how).toEqual([other]);
       expect(seen[0]).toEqual([other]);
-      answer([NOTE, other]);
+      answer({ busy: false, notes: [NOTE, other] });
       await new Promise((f) => setTimeout(f, 5));
       expect(s.getLeft(), how).toEqual([other]);
       // Another note in its place is another one.
@@ -500,6 +504,57 @@ describe("a publish", () => {
       await s.forget(NOTE, done);
       expect(s.getLeft(), how).toEqual([next, other]);
     }
+  });
+
+  it("is told of when the window was loaded again, until it is over", async () => {
+    const { host, until, start, s } = session();
+    host.leaves = true;
+    await start();
+    await until("confirm");
+    const id = s.getState()?.id ?? "";
+    await host.confirm(id, 1, YES);
+    // The host goes on, and the new window knows no publish.
+    const next = new PublishSession(host);
+    const list = host.unfinished.bind(host);
+    // The first look gets no answer, which is not the same as nothing.
+    host.unfinished = () => Promise.reject(new Error("no answer"));
+    await next.refresh();
+    host.unfinished = list;
+    await waitFor(() => expect(next.goesOn()).toBe(true));
+    expect(next.getState()).toBe(null);
+    // Nor does a look in between that fails say that it is over.
+    host.unfinished = () => Promise.reject(new Error("no answer"));
+    await new Promise((f) => setTimeout(f, 5));
+    expect(next.goesOn()).toBe(true);
+    host.unfinished = list;
+    // GitHub's answer was lost.
+    await host.read(id);
+    await waitFor(() => expect(next.goesOn()).toBe(false));
+    expect(next.getLeft()).toHaveLength(1);
+    // Then nothing is asked any more.
+    const looks = vi.fn(list);
+    host.unfinished = looks;
+    await new Promise((f) => setTimeout(f, 10));
+    expect(looks).not.toHaveBeenCalled();
+  });
+
+  it("has its note listed also when the notes could not be read at its end", async () => {
+    const { host, s, until, start } = session();
+    await s.refresh();
+    host.leaves = true;
+    await start();
+    await until("confirm");
+    const list = host.unfinished.bind(host);
+    let fails = 0;
+    host.unfinished = () => {
+      fails++;
+      host.unfinished = list;
+      return Promise.reject(new Error("no answer"));
+    };
+    await s.confirm(YES);
+    await until("failed");
+    await waitFor(() => expect(s.getLeft()).toHaveLength(1));
+    expect(fails).toBe(1);
   });
 
   it("is given up at once, also when the notes are never read", async () => {
@@ -912,7 +967,8 @@ describe("a publish", () => {
   it("counts only the answer to the last look at the notes", async () => {
     const { host, s, until, start } = session();
     const other = { ...NOTE, name: "b", versions: [] };
-    const late: ((left: PublishNote[]) => void)[] = [];
+    const late: ((left: PublishNotes) => void)[] = [];
+    const only = (...notes: PublishNote[]) => ({ busy: false, notes });
     const really = host.unfinished.bind(host);
     const slow = () => {
       host.unfinished = () => new Promise((f) => late.push(f));
@@ -922,16 +978,16 @@ describe("a publish", () => {
     };
     // Two looks, answered the other way round.
     const [first, second] = [slow(), slow()];
-    late[1]?.([other]);
+    late[1]?.(only(other));
     await second;
-    late[0]?.([NOTE]);
+    late[0]?.(only(NOTE));
     await first;
     expect(s.getLeft()).toEqual([other]);
     // Across a note that is forgotten meanwhile.
     host.left = [NOTE];
     const before = slow();
     expect(await s.forget(NOTE, () => {})).toBe(null);
-    late[2]?.([NOTE]);
+    late[2]?.(only(NOTE));
     await before;
     expect(s.getLeft()).toEqual([]);
     // Across a publish that ends meanwhile, with a note.
@@ -941,7 +997,7 @@ describe("a publish", () => {
     const during = slow();
     await s.confirm(YES);
     await until("failed");
-    late[3]?.([]);
+    late[3]?.(only());
     await during;
     expect(s.getLeft()).toHaveLength(1);
   });

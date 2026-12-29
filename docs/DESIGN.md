@@ -910,6 +910,13 @@ last reading counts. A note that was just forgotten or set aside leaves the list
 its name and its contents, whether the list can be read again or not, and an answer to a reading
 that began before does not bring it back.
 
+A page that is loaded again while its publish is on the way to GitHub knows nothing of it, and the
+publish goes on. So the host gives the notes together with whether a publish of this editor goes on,
+which is not the same as no notes. While one does that the window does not follow, the button says
+"Publishing…", also when no flow is open, and the dialog says that it is still going on, in place of
+a draft. The window asks again until it is over, also when an answer is lost, and then shows the
+note, if there is one.
+
 **Earlier versions of the app** kept their notes in `publishes` and `merges`. They are read where
 they are, only for a line each: "Started with an earlier version" when it names a branch, else "Note
 of an earlier version", with a link to GitHub, and "Forget". That is done only while this editor

@@ -1852,3 +1852,26 @@ fn a_new_note_is_kept_where_an_earlier_version_does_not_look() {
     // It makes no folder for merges, for this version has none.
     assert!(!w.dir.join("data").join("merges").exists());
 }
+
+#[test]
+fn a_page_that_is_loaded_again_is_told_of_a_publish_that_goes_on() {
+    let (w, plan, state) = unanswered("loaded-again", |w, _, plan| {
+        w.publisher.abandon();
+        // It is on its way to GitHub, so it goes on without a page.
+        let shown = w.publisher.listed();
+        assert!(shown.busy);
+        assert_eq!(shown.notes.len(), 1, "{shown:?}");
+        assert_eq!(shown.notes[0].name, plan.commit);
+    });
+    assert!(
+        matches!(&state, State::Failed { fate, .. } if *fate == Fate::Unknown),
+        "{state:?}"
+    );
+    while w.publisher.is_busy() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let left = w.publisher.listed();
+    assert!(!left.busy);
+    assert_eq!((left.notes.len(), &left.notes[0].name), (1, &plan.commit));
+    assert!(starts(&w.publisher, w.setup(), w.request()).is_err());
+}

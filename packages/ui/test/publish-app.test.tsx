@@ -1532,6 +1532,33 @@ describe("the note of a publish", () => {
     await screen.findByTestId("publish");
     return host;
   }
+  it("says that a publish goes on when the window was loaded again, and then what it left", async () => {
+    const host = await checked();
+    host.publisher.leaves = true;
+    const job = host.publisher.job ?? "";
+    // The page goes away while its publish is on the way to GitHub.
+    cleanup();
+    await host.publisher.confirm(job, 1, { kept: [] });
+    await start(host);
+    // Also while no flow is open.
+    await waitFor(() => expect(label()).toBe("Publishing…"));
+    click("publish-open");
+    await until("going-on");
+    expect(screen.getByTestId("going-on").textContent).toContain("still going on");
+    expect(screen.queryByTestId("note")).toBe(null);
+    fireEvent.click(button("Close"));
+    await open("sample.one");
+    click("publish-open");
+    await until("going-on");
+    expect(screen.queryByTestId("publish-check")).toBe(null);
+    // GitHub's answer was lost.
+    await host.publisher.read(job);
+    await until("noted");
+    expect(screen.queryByTestId("going-on")).toBe(null);
+    expect(screen.getByTestId("note").textContent).toContain("doesn't know how this publish ended");
+    expect(label()).toBe("Look on GitHub…");
+  });
+
   const requests = (host: MemoryHost) =>
     host.publisher.calls.filter((c) => /^(progress|deploy|start|confirm)/.test(c));
 
