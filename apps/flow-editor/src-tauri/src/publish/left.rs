@@ -612,6 +612,28 @@ fn put_back(held: &Path, file: &Path) -> io::Result<()> {
     remove(held)
 }
 
+/// Every name in a folder. When one of them can't be read, nobody can say what is in it.
+fn names_in(dir: &Path) -> io::Result<Vec<OsString>> {
+    let name = |entry: io::Result<fs::DirEntry>| {
+        let name = entry?.file_name();
+        #[cfg(test)]
+        tests::unread(&name)?;
+        Ok(name)
+    };
+    fs::read_dir(dir)?.map(name).collect()
+}
+
+/// What a folder of notes has, from one look.
+#[derive(Default)]
+struct Names {
+    /// Whatever ends as a note does, in any spelling. The app's own other files there have other
+    /// ends.
+    notes: Vec<OsString>,
+    /// The files that hold a note, each with the name of that: while one is removed or replaced, or
+    /// since the editor crashed at that moment.
+    held: Vec<(OsString, PathBuf)>,
+}
+
 /// The app's folder, with the notes in one of their own; none when it was not found. Nothing is
 /// published then.
 #[derive(Debug, Clone, Default)]
@@ -702,8 +724,8 @@ impl Notes {
         };
         let mut all = self.of(Place::Unfinished, Self::get);
         for place in [Place::Publishes, Place::Merges] {
-            let odd = |l: &Left| l.broken == Some(Broken::NoNote);
-            all.extend(self.of(place, Self::look).into_iter().filter(odd));
+            let holds = |l: &Left| l.broken == Some(Broken::NoNote) || l.id.is_empty();
+            all.extend(self.of(place, Self::look).into_iter().filter(holds));
         }
         // Whatever they are of may be one of these versions.
         let broken = all.iter().find_map(|l| l.broken);
@@ -800,44 +822,33 @@ impl Notes {
         Some(left)
     }
 
-    /// Whatever ends as a note does, in any spelling. The app's own other files there have other
-    /// ends. What is in the way of the folder is not looked into.
-    fn entries(&self, place: Place) -> io::Result<Vec<OsString>> {
+    /// What is in the way of the folder is not looked into.
+    fn names(&self, place: Place) -> io::Result<Names> {
+        let mut names = Names::default();
         let Some(dir) = self.dir(place) else {
-            return Ok(vec![]);
+            return Ok(names);
         };
         self.is_folder(place)?;
         if !is_there(&dir)? {
-            return Ok(vec![]);
+            return Ok(names);
         }
-        let mut names = vec![];
-        for entry in fs::read_dir(dir)? {
-            let name = entry?.file_name();
-            if as_spelled(&name).ends_with(".json") {
-                names.push(name);
+        for name in names_in(&dir)? {
+            let note = held_name(&name).and_then(|n| n.strip_suffix(".json"));
+            if let Some(file) = note.and_then(|n| self.file(place, n)) {
+                names.held.push((name, file));
+            } else if as_spelled(&name).ends_with(".json") {
+                names.notes.push(name);
             }
         }
         Ok(names)
     }
 
-    /// The files that hold a note, each with the name of that: while one is removed, or since the
-    /// editor crashed at that moment.
-    fn held(&self, place: Place) -> Vec<(OsString, PathBuf)> {
-        let dir = self.dir(place).filter(|_| self.is_folder(place).is_ok());
-        let entries = dir.iter().flat_map(fs::read_dir).flatten().flatten();
-        let name = |e: fs::DirEntry| {
-            let entry = e.file_name();
-            let note = held_name(&entry)?.strip_suffix(".json")?;
-            let file = self.file(place, note)?;
-            Some((entry, file))
-        };
-        entries.filter_map(name).collect()
-    }
-
     /// Gives each note that a crash left held its name back. Not while somebody may be at it.
     fn recover(&self) {
         for place in PLACES {
-            if self.held(place).is_empty() {
+            // What can't be read here is told of by the list.
+            let held = || self.names(place).unwrap_or_default().held;
+            if held().is_empty() {
                 continue;
             }
             let dir = self.dir(place).unwrap_or_default();
@@ -851,7 +862,7 @@ impl Notes {
                     Err(_) => continue,
                 },
             };
-            for (entry, file) in self.held(place) {
+            for (entry, file) in held() {
                 // One that can't have it is shown.
                 let _ = put_back(&dir.join(entry), &file);
             }
@@ -889,7 +900,7 @@ impl Notes {
         self.is_folder(place)?;
         let name = file.file_name().unwrap_or_default();
         let odd = |e: &OsString| e != name && as_spelled(e) == as_spelled(name);
-        if self.entries(place)?.iter().any(odd) {
+        if self.names(place)?.notes.iter().any(odd) {
             return Err(io::Error::other(NO_NOTE));
         }
         Ok(())
@@ -898,7 +909,7 @@ impl Notes {
     /// What is in a place, each entry as `each` has it.
     fn of(&self, place: Place, each: fn(&Self, Place, &OsStr) -> Option<Left>) -> Vec<Left> {
         let blocked = self.in_the_way(place).is_some();
-        let names = self.entries(place);
+        let names = self.names(place);
         let Some(names) = names.ok().filter(|_| !blocked) else {
             // There may be any note in it.
             let mut left = Left::unread(place, OsStr::new(""));
@@ -908,10 +919,9 @@ impl Notes {
             }
             return vec![left];
         };
-        let names = names.iter();
-        let mut all: Vec<Left> = names.filter_map(|name| each(self, place, name)).collect();
-        let held = self.held(place);
-        all.extend(held.iter().map(|held| self.get_held(place, held)));
+        let notes = names.notes.iter();
+        let mut all: Vec<Left> = notes.filter_map(|name| each(self, place, name)).collect();
+        all.extend(names.held.iter().map(|held| self.get_held(place, held)));
         all.sort_by(|a, b| (&a.branch, a.pull, &a.name).cmp(&(&b.branch, b.pull, &b.name)));
         all
     }
@@ -978,12 +988,13 @@ impl Notes {
                 _ => Some(self.older()?),
             };
             let is = |l: &Left| l.id == id && l.broken == Some(Broken::NoNote);
-            let all = self.entries(place).map_err(failed)?;
-            let entry = all
+            let names = self.names(place).map_err(failed)?;
+            let entry = names
+                .notes
                 .into_iter()
                 .find(|entry| self.look(place, entry).as_ref().is_some_and(is))
                 .or_else(|| {
-                    let mut held = self.held(place).into_iter();
+                    let mut held = names.held.into_iter();
                     held.find(|h| is(&self.get_held(place, h))).map(|h| h.0)
                 });
             dir.join(entry.ok_or_else(changed)?)
@@ -1115,6 +1126,58 @@ impl Notes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    thread_local! {
+        /// An entry whose reading fails in this test.
+        static UNREAD_ENTRY: RefCell<Option<OsString>> = const { RefCell::new(None) };
+    }
+
+    pub fn unread(name: &OsStr) -> io::Result<()> {
+        match UNREAD_ENTRY.with_borrow(|e| e.as_deref() == Some(name)) {
+            true => Err(io::Error::other("this entry can't be read")),
+            false => Ok(()),
+        }
+    }
+
+    #[test]
+    fn nothing_is_published_while_an_entry_beside_the_notes_cannot_be_read() {
+        let name = format!("flow-editor-entry-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        let notes = Notes(Some(dir.clone()));
+        let version = Version {
+            folder: "lite".into(),
+            id: "sample-pack".into(),
+            version: "1.1.0".into(),
+        };
+        let free = || {
+            notes
+                .free(std::slice::from_ref(&version))
+                .map_err(|e| e.message)
+        };
+        assert_eq!(free(), Ok(()));
+        // Each place, after the first look found it free: a crash left only the held one.
+        for (place, note) in [
+            (Place::Unfinished, "d".repeat(40)),
+            (Place::Publishes, "d".repeat(40)),
+            (Place::Merges, "7".into()),
+        ] {
+            let held = format!(".{note}.json.999-0.held");
+            let file = notes.dir(place).unwrap().join(&held);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, "a note").unwrap();
+            UNREAD_ENTRY.set(Some(held.into()));
+            assert_eq!(free(), Err(UNREAD.into()), "{place:?}");
+            let shown = notes.all();
+            assert_eq!((shown.len(), &*shown[0].id), (1, ""), "{shown:?}");
+            assert_eq!(shown[0].broken, Some(Broken::Unread));
+            UNREAD_ENTRY.set(None);
+            fs::remove_file(&file).unwrap();
+            assert_eq!(free(), Ok(()));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn sets_aside_under_the_next_free_name_and_says_why_it_cannot() {

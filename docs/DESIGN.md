@@ -870,31 +870,32 @@ itself nor along with others: the note comes first in the window, another draft 
 cannot be ticked, and the host refuses, at the start and again right before anything is sent. A note
 of another version holds nothing. A damaged one names no version, so it may be of any, and holds
 every publish until it is forgotten. A note that cannot be read just now, or a folder of notes that
-cannot be read, holds every publish too: "A note can't be read right now. Try again." It is not
-called damaged, can be forgotten only once it is read, and is named under Details. Whatever else
-ends in `.json` in that folder, in capitals or not, holds every publish as well, for it can never be
-read as a note: it is no file, or a link, wherever that leads, or larger than 4 MiB, or its name is
-not that of a commit, or not spelled as the app spells it. In the older folders below that goes for
-what has the name of a note there and is no file, or a link, or is spelled in another way. What an
-entry is, is looked at without following a link, before it is read and again right before it is
-removed: a note that a link took the place of is never forgotten, only set aside. An earlier version
-can write a note without any lock that this one could wait for. So a note that is to go first gets a
-name that nobody else uses (`.<name>.json.<process>-<count>.held`), and is compared once more there:
-what is not the one that was meant gets its name back, and never in place of another file. One that
-is to be replaced is moved away and compared in the same way, and goes only once the new one is
-there. A new one only ever gets a name that is free. After a crash in between, the next list of the
-notes gives the note its name back, under the locks. A publish does not do that, and compares
-nothing for it. Until it has its name, it is shown by its own name, as one that can't be read right
-now; when its name was taken meanwhile, both are shown, and the held one can be set aside. On a disk
-that takes both spellings for the same file the app never writes over such a one, and
-never removes it. Only an entry that is not there is missing. The window names its file, with the
-whole path only under Details, says that nobody knows which publish it was of and to look on GitHub
-first, and offers "Set it aside". Only that click gives it another name in the same folder
-(`<name>.set-aside-1`, `-2`, …, or `long-name.set-aside-1` when there is no room for that), under
-the lock below, with nothing written over and nothing in it changed. What the window asks for is the
-name byte by byte, since two names may be shown alike; it is only compared with those in the folder,
-and never made into a path. The app's own other files there have other ends: the lock, what was set
-aside, and what is half written, which goes at a start of the app once it is an hour old, in
+cannot be read, holds every publish too: "A note can't be read right now. Try again." So does one
+entry of a folder that cannot be read: the notes and the held ones below come from one look, which
+fails as a whole. It is not called damaged, can be forgotten only once it is read, and is named
+under Details. Whatever else ends in `.json` in that folder, in capitals or not, holds every publish
+as well, for it can never be read as a note: it is no file, or a link, wherever that leads, or
+larger than 4 MiB, or its name is not that of a commit, or not spelled as the app spells it. In the
+older folders below that goes for what has the name of a note there and is no file, or a link, or is
+spelled in another way. What an entry is, is looked at without following a link, before it is read
+and again right before it is removed: a note that a link took the place of is never forgotten, only
+set aside. An earlier version can write a note without any lock that this one could wait for. So a
+note that is to go first gets a name that nobody else uses (`.<name>.json.<process>-<count>.held`),
+and is compared once more there: what is not the one that was meant gets its name back, and never in
+place of another file. One that is to be replaced is moved away and compared in the same way, and
+goes only once the new one is there. A new one only ever gets a name that is free. After a crash in
+between, the next list of the notes gives the note its name back, under the locks. A publish does
+not do that, and compares nothing for it. Until it has its name, it is shown by its own name, as one
+that can't be read right now; when its name was taken meanwhile, both are shown, and the held one
+can be set aside. On a disk that takes both spellings for the same file the app never writes over
+such a one, and never removes it. Only an entry that is not there is missing. The window names its
+file, with the whole path only under Details, says that nobody knows which publish it was of and to
+look on GitHub first, and offers "Set it aside". Only that click gives it another name in the same
+folder (`<name>.set-aside-1`, `-2`, …, or `long-name.set-aside-1` when there is no room for that),
+under the lock below, with nothing written over and nothing in it changed. What the window asks for
+is the name byte by byte, since two names may be shown alike; it is only compared with those in the
+folder, and never made into a path. The app's own other files there have other ends: the lock, what
+was set aside, and what is half written, which goes at a start of the app once it is an hour old, in
 `unfinished` and `publishes`; nothing in `merges` is tidied. Something that is no folder, or a link,
 wherever that leads, where one of these three belongs (`unfinished`, `publishes` or `merges`) does
 not go away by itself either. It holds every publish and is set aside in the same way and by the
